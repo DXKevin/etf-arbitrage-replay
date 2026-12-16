@@ -27,3 +27,8 @@ __pycache__/
 
 # Rust build artifacts
 /target/
+
+# Frontend
+node_modules/
+/frontend/dist/
+*.tsbuildinfo

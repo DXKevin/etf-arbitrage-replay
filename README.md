@@ -4,7 +4,7 @@ ETF 申赎套利回放系统。
 
 ## 技术选型
 
-后端采用 Rust，前端采用 TypeScript + React（尚未初始化）。
+后端采用 Rust，前端采用 TypeScript + React + Vite，已提供使用模拟数据的交互 demo。
 
 ## 当前结构
 
@@ -57,3 +57,23 @@ QUANTSTONE_API_URL=http://127.0.0.1:5173/api/v1 \
 
 历史行情、申赎清单等本地数据放在 `data/`，回放产物放在 `outputs/`；均不提交到 Git。
 账户凭据使用本地环境变量或 `.env` 文件，不提交到仓库。
+
+## 前端 Demo
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+打开 `http://localhost:5174/`。支持回放播放/暂停、进度定位、阈值调整、机会筛选、周期详情、CSV 导出和会话内任务列表。
+界面使用固定模拟数据，未连接 Rust 后端；切换 ETF 或日期仅改变演示上下文，不加载真实行情。
+任务和参数不持久化，刷新页面后恢复初始状态。
+
+```bash
+npm run build
+```
+
+构建产物位于 `frontend/dist/`。
+
+验证：TypeScript 与生产构建通过；浏览器检查覆盖播放/暂停、图表切换、方向筛选、周期详情、CSV 导出、任务创建及导航，390px 移动端无页面横向溢出。
