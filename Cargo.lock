@@ -421,9 +421,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -547,10 +545,8 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "etf-arbitrage-replay"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "httpmock",
  "quantstone-sdk",
- "thiserror",
 ]
 
 [[package]]

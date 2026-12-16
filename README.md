@@ -9,15 +9,23 @@ ETF 申赎套利回放系统。
 ## 当前结构
 
 - `backend/src/data.rs`：基于 QuantStone Rust SDK 的薄封装。
-- `backend/examples/read_pcf.rs`：单只 ETF、单个交易日读取示例。
+- `backend/examples/read_pcf.rs`：日期范围与可选代码筛选示例。
 - `backend/tests/data.rs`：请求范围、数据集路由与错误传递测试。
 
-`DataReader` 提供 `pcf`、`basket` 和 `depth`，调用时显式指定市场、六位证券代码及交易日期。
-内部处理 PCF 的 `ts_code` 后缀和盘口的 `symbol` 过滤，返回 SDK 原始 Arrow Table。
-空结果返回明确错误；不填零、不统一沪深字段、不自动选择披露版本或推断数据可见时间。
-本层不会验证全部业务字段；按主键筛选的正确性依赖服务端契约。
+`DataReader` 提供 `pcf`、`basket` 和 `depth`，只选择对应数据集，其余直接交给 SDK。
+调用方传入 `ReadOptions` 设置日期范围与筛选条件，不限制单证券或单日，不检查代码格式，空结果直接返回。
+PCF 使用 `ts_code`（如 `510300.SH`），盘口使用 `symbol`（如 `510300`）；筛选语法沿用 SDK。
+SDK 和服务端自身的查询规则仍然适用。
 
-SDK 为同步客户端，调用应放在后台工作线程。每次请求限定单证券、单日，但结果仍整体载入内存，尚未做 L2 容量测试。
+```rust
+use etf_arbitrage_replay::data::{DataReader, Market, ReadOptions};
+
+let reader = DataReader::new("http://127.0.0.1:5173/api/v1")?;
+let options = ReadOptions::new().start("2026-12-01").end("2026-12-11");
+let baskets = reader.basket(Market::Shanghai, &options)?;
+```
+
+这是回放研究代码，优先保持简单；没有实际需求前不增加资源限额、自动分批或防御性校验。
 
 ## 本地开发
 
@@ -34,14 +42,14 @@ project/
 ```bash
 cargo test --workspace
 QUANTSTONE_API_URL=http://127.0.0.1:5173/api/v1 \
-  cargo run -p etf-arbitrage-replay --example read_pcf -- SH 510300 2026-12-11
+  cargo run -p etf-arbitrage-replay --example read_pcf -- SH 2026-12-11 2026-12-11 510300.SH
 ```
 
 服务地址必须通过环境变量显式传入；示例不自动加载 `.env`。
 
 ## 验证状态
 
-- `cargo test --workspace`：2 项测试通过，覆盖沪深 8 条数据集路由、单日过滤、错误传递和无效代码拒绝。
+- `cargo test --workspace`：1 项测试通过，覆盖沪深 8 条数据集路由、跨日范围、通配符筛选与错误传递。
 - 真实服务验证：2026-12-11，510300.SH 返回 PCF 1 行、篮子 300 行；159919.SZ 返回 PCF 1 行、篮子 301 行。
 - 盘口仅验证请求路由，尚未验证真实读取与大数据量性能。
 
