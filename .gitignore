@@ -24,3 +24,6 @@ __pycache__/
 .idea/
 .vscode/
 .DS_Store
+
+# Rust build artifacts
+/target/

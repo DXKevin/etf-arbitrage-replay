@@ -1,0 +1,13 @@
+[package]
+name = "etf-arbitrage-replay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+quantstone-sdk = { path = "../../quantstone-data/sdk/rust" }
+chrono = "0.4"
+thiserror = "2"
+
+[dev-dependencies]
+httpmock = "0.9"
