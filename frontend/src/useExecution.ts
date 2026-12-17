@@ -3,7 +3,8 @@ import type { QuoteRule } from './ExecutionQuotes';
 
 export type Order = { id: number; batch: number; etf: string; code: string; side: string; time: number; quantity: number; filled: number; remaining: number; limit: number | null; average: number | null; amount: number; status: string; reason: string; cancelable: boolean };
 export type Fill = { id: number; order: number; code: string; side: string; time: number; snapshot_time: number; price: number; quantity: number; amount: number; level: number };
-type ExecutionState = { time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
+type Conversion = { id: number; time: number; code: string; direction: string; units: number; quantity: number; cash_component: number; substitution_cash: number; fee: number; cash_flow: number; status: string; reason: string };
+type ExecutionState = { conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
 const uniqueId = () => `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')}`;
 
 export function useExecution(date: string, clock: number) {
@@ -53,6 +54,7 @@ export function useExecution(date: string, clock: number) {
     data: result?.date === date ? result.data : null,
     busy: busy || (result?.date === date && result.data.time > clock), error,
     submit: (code: string, units: number, direction: string, asset: 'etf' | 'stock', rule: QuoteRule) => action('submit', { code, units, direction, asset, rule }),
+    convert: (code: string, units: number, direction: string, fees: string | null) => action('convert', { code, units, direction, fees }),
     cancel: (order_id: number) => action('cancel', { order_id }),
     reset: () => action('reset'),
   };

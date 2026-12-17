@@ -26,7 +26,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
   const unit = typeof pcf?.creation_redemption_unit === 'number' ? pcf.creation_redemption_unit : null;
   const quantity = reference?.quantity;
   const cash = reference?.cash;
-  const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回股票', '卖出股票篮子'];
+  const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回 ETF', '卖出股票篮子'];
   return <>
     {feesOpen && <FeeSettings config={fees} valuation={valuation?.fee_config === fees ? valuation : undefined} direction={direction} onClose={() => setFeesOpen(false)} onSave={value => { localStorage.setItem(FEE_STORAGE, value); setFees(value); }}/>}
     {detailsOpen && <EtfDetailsDialog code={code} date={date} onClose={() => setDetailsOpen(false)}/>}
@@ -64,9 +64,11 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
       <ExecutionQuotes key={`${code}:${direction}`} code={code} direction={direction} onChange={setQuotes}/>
       <div className="steps">{steps.map((step, i) => {
         const asset = (direction === '申购' ? i === 0 : i === 2) ? 'stock' : 'etf';
-        return <button key={step} disabled={i === 1 || execution.busy || estimatePending || referencePending || !quotes || !pcf} title={i === 1 ? '申购赎回转换尚未接入' : '按当前报价配置提交委托'}
-          onClick={() => quotes && void execution.submit(code, units, direction, asset, quotes[asset])}><span>0{i + 1}</span>{step}</button>;
+        return <button key={step} disabled={execution.busy || estimatePending || referencePending || !quotes || !pcf} title={i === 1 ? '按当日 PCF 即时模拟转换持仓' : '按当前报价配置提交委托'}
+          onClick={() => { playback.onPause(); if (i === 1) void execution.convert(code, units, direction, fees); else if (quotes) void execution.submit(code, units, direction, asset, quotes[asset]); }}><span>0{i + 1}</span>{step}</button>;
       })}</div>
+      {execution.error && <div className="reference-error" role="alert">{execution.error}</div>}
+      {execution.data?.conversions?.[0]?.code === code && <div className="execution-conversion-status" role="status">{execution.data.conversions[0].direction} {execution.data.conversions[0].status}{execution.data.conversions[0].reason && ` · ${execution.data.conversions[0].reason}`}</div>}
     </section>
     <ExecutionRecords execution={execution} code={code} date={date} clock={clock} reload={reload} {...playback}/>
   </>;

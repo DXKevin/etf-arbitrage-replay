@@ -1024,3 +1024,55 @@ mod tests {
         );
     }
 }
+
+// Conversion fees use the same backend valuation and fee basis as the estimate.
+pub(crate) fn conversion_fee(
+    base: &str,
+    date: &str,
+    code: &str,
+    time: u32,
+    units: u64,
+    create: bool,
+    config: &str,
+) -> Result<f64, String> {
+    let settings: Value = serde_json::from_str(config).map_err(|_| "费用配置格式错误")?;
+    let key = if create { "creation" } else { "redemption" };
+    let needs_value = settings[format!("{key}_mode")].as_str().unwrap_or("rate") == "rate"
+        && number(&settings, key).is_some_and(|v| v > 0.);
+    let mut row = json!({"order_units":units});
+    if needs_value {
+        let slot = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .get(&format!("{base}/{date}"))
+            .cloned()
+            .ok_or("申赎费率计算等待 IOPV 数据")?;
+        let day = slot
+            .get()
+            .ok_or("申赎费率计算等待 IOPV 数据")?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        row = day.calculate(date, time)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["ts_code"] == code)
+            .cloned()
+            .ok_or("缺少 ETF 估值")?;
+        add_order_totals(
+            &mut row,
+            u32::try_from(units).map_err(|_| "申赎单位数过大")?,
+        );
+    }
+    super::fees::apply(&mut row, config)?;
+    number(
+        &row,
+        if create {
+            "fee_creation"
+        } else {
+            "fee_redemption"
+        },
+    )
+    .ok_or_else(|| "缺少申赎费用估值".into())
+}

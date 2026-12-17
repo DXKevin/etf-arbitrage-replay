@@ -105,3 +105,5 @@
 .real-trade .direction .discount-direction { color: #087a54; background: #eaf5ef; border: 1px solid #b9dccc; }
 .real-trade .direction .discount-direction:hover { background: #d6eddf; }
 .real-trade .direction .discount-direction.chosen { background: #087a54; border-color: #087a54; color: white; }
+
+.execution-conversion-status { margin-top: 6px; font-size: 11px; overflow-wrap: anywhere; }

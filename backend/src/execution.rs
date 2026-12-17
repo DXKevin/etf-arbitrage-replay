@@ -8,6 +8,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+#[path = "conversion.rs"]
+mod conversion;
+use conversion::Conversion;
+
 const SCALE: f64 = 1_000_000.;
 fn price(v: f64) -> Option<u64> {
     (v.is_finite() && v > 0.)
@@ -175,6 +179,7 @@ struct Fill {
 enum Action {
     Submit(Vec<Spec>),
     Cancel(u64),
+    Convert(Conversion),
 }
 #[derive(Clone)]
 struct Command {
@@ -188,6 +193,7 @@ struct Runtime {
     positions: BTreeMap<String, u64>,
     books: HashMap<String, (usize, Frame)>,
     logs: Vec<Value>,
+    conversions: Vec<Value>,
     spent: u128,
     received: u128,
 }
@@ -306,6 +312,7 @@ impl Runtime {
                     self.match_code(&spec.code, command.time);
                 }
             }
+            Action::Convert(spec) => self.convert(spec, command.time),
             Action::Cancel(id) => {
                 if let Some(order) = self
                     .orders
@@ -323,7 +330,7 @@ impl Runtime {
             "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active()})).collect();
         let fills: Vec<_> = self.fills.iter().enumerate().rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
         let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":self.frozen(code),"available":self.available(code)})).collect();
-        json!({"time":time,"orders":orders,"fills":fills,"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
+        json!({"time":time,"orders":orders,"fills":fills,"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
     }
 }
 
@@ -407,9 +414,12 @@ impl Session {
     }
 }
 
+#[derive(Default)]
 struct Plan {
     unit: u64,
     stocks: Vec<(String, u64)>,
+    pcf: Value,
+    basket: Vec<Value>,
 }
 fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
     let market = match code.rsplit('.').next() {
@@ -427,7 +437,15 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
         &client,
         &format!("tushare.cn.etf.etf_bs_{market}_detail"),
         &options,
-        &["ann_date", "trade_date", "creation_redemption_unit"],
+        &[
+            "ann_date",
+            "trade_date",
+            "creation_redemption_unit",
+            "creation_redemption",
+            "estimated_cash_component",
+            "creation_limit",
+            "redemption_limit",
+        ],
         |r| {
             if r["ann_date"].as_str() == Some(date)
                 && (pcf.is_null() || r["trade_date"].as_str() >= pcf["trade_date"].as_str())
@@ -438,16 +456,26 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
     )?;
     let unit = integer(&pcf, "creation_redemption_unit")?;
     let mut stocks = BTreeMap::new();
+    let mut basket = vec![];
     let mut invalid = None;
     visit_options(
         &client,
         &format!("tushare.cn.etf.etf_{market}_cons"),
         &options,
-        &["con_code", "trade_date", "qty", "sub_flag"],
+        &[
+            "con_code",
+            "trade_date",
+            "qty",
+            "sub_flag",
+            "sca",
+            "sub_cc",
+            "red_cc",
+        ],
         |r| {
             if r["trade_date"].as_str() != Some(date) {
                 return;
             }
+            basket.push(r.clone());
             let flag = r["sub_flag"].as_str().unwrap_or("");
             if flag.ends_with("必须") || number(&r, "qty") == Some(0.) {
                 return;
@@ -471,6 +499,8 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
     Ok(Plan {
         unit,
         stocks: stocks.into_iter().collect(),
+        pcf,
+        basket,
     })
 }
 
@@ -606,6 +636,31 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                     });
                 }
                 s.append(Action::Submit(specs));
+            }
+            "convert" => {
+                let code = string(&body, "code")?;
+                let direction = string(&body, "direction")?;
+                if !["申购", "赎回"].contains(&direction) {
+                    return Err("未知申赎方向".into());
+                }
+                let units = integer(&body, "units")?;
+                if !s.plans.contains_key(code) {
+                    let plan = load_plan(base, date, code)?;
+                    s.plans.insert(code.into(), plan);
+                }
+                s.next_id += 1;
+                let spec = Conversion::prepare(
+                    s.next_id,
+                    code,
+                    direction == "申购",
+                    units,
+                    &s.plans[code],
+                    base,
+                    date,
+                    time,
+                    body["fees"].as_str(),
+                );
+                s.append(Action::Convert(spec));
             }
             "cancel" => {
                 let id = integer(&body, "order_id")?;
@@ -767,6 +822,7 @@ mod tests {
             Plan {
                 unit: 10,
                 stocks: vec![],
+                ..Default::default()
             },
         );
         SESSIONS
