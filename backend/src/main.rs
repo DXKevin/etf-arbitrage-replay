@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 mod execution;
 mod iopv;
+mod load_progress;
 mod volume_reference;
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -64,15 +65,29 @@ async fn query(
                 options.start = params.remove("start");
                 options.end = params.remove("end");
                 options.filters = params.into_iter().collect();
-                let table = client.read(&dataset, &options).map_err(|e| e.to_string())?;
-                let mut writer = arrow_json::ArrayWriter::new(Vec::new());
-                for batch in table.batches() {
-                    writer.write(batch).map_err(|e| e.to_string())?;
-                }
-                writer.finish().map_err(|e| e.to_string())?;
-                let rows: Value =
-                    serde_json::from_slice(&writer.into_inner()).map_err(|e| e.to_string())?;
-                Ok(json!({"dataset": dataset, "row_count": table.num_rows(), "rows": rows}))
+                let date = options.start.clone().unwrap_or_default();
+                let kind = format!(
+                    "read:{dataset}:{}",
+                    options
+                        .filters
+                        .get("symbol")
+                        .map(String::as_str)
+                        .unwrap_or("")
+                );
+                load_progress::track(&base, &date, &kind, || {
+                    load_progress::phase("读取行情", 0);
+                    let table = client.read(&dataset, &options).map_err(|e| e.to_string())?;
+                    load_progress::phase("准备响应", table.num_rows() as u64);
+                    let mut writer = arrow_json::ArrayWriter::new(Vec::new());
+                    for batch in table.batches() {
+                        writer.write(batch).map_err(|e| e.to_string())?;
+                        load_progress::advance(batch.num_rows() as u64);
+                    }
+                    writer.finish().map_err(|e| e.to_string())?;
+                    let rows: Value =
+                        serde_json::from_slice(&writer.into_inner()).map_err(|e| e.to_string())?;
+                    Ok(json!({"dataset": dataset, "row_count": table.num_rows(), "rows": rows}))
+                })
             }
             _ => Err("Unknown operation".into()),
         }
@@ -100,6 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/data/{dataset}/{operation}", get(query))
         .route("/api/iopv", get(iopv::query))
+        .route("/api/load-progress", get(load_progress::query))
         .route("/api/volume-reference", get(volume_reference::query))
         .route("/api/execution", axum::routing::post(execution::query))
         .with_state(base);

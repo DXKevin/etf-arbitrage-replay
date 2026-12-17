@@ -43,7 +43,9 @@ pub async fn query(
                 .or_insert_with(|| Arc::new(OnceLock::new()))
                 .clone()
         };
-        match slot.get_or_init(|| Day::load(&base, date)) {
+        match slot.get_or_init(|| {
+            super::load_progress::track(&base, date, "iopv", || Day::load(&base, date))
+        }) {
             Ok(day) => {
                 if params.get("series").is_some_and(|v| v == "1") {
                     return day.series(date, params.get("code").ok_or("缺少 ETF 代码")?, clock);
@@ -157,6 +159,7 @@ pub(crate) fn visit_options(
     fields: &[&str],
     mut consume: impl FnMut(Value),
 ) -> Result<(), String> {
+    super::load_progress::phase(format!("读取 {dataset}"), 0);
     let temp = TemporaryParquet::new()?;
     client
         .download(
@@ -181,6 +184,10 @@ fn visit_parquet(
     mut consume: impl FnMut(Value),
 ) -> Result<(), String> {
     let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(|e| e.to_string())?;
+    super::load_progress::phase(
+        "解析行情",
+        builder.metadata().file_metadata().num_rows() as u64,
+    );
     let indices = fields
         .iter()
         .filter_map(|f| builder.schema().index_of(f).ok())
@@ -198,9 +205,11 @@ fn visit_parquet(
         writer.finish().map_err(|e| e.to_string())?;
         let rows: Vec<Value> =
             serde_json::from_slice(&writer.into_inner()).map_err(|e| e.to_string())?;
+        let count = rows.len();
         for row in rows {
             consume(row);
         }
+        super::load_progress::advance(count as u64);
     }
     Ok(())
 }
@@ -534,7 +543,9 @@ impl Day {
             ) {
                 errors.push(e);
             }
+            super::load_progress::phase("构建股票行情缓存", raw.len() as u64);
             for (code, mut rows) in raw {
+                super::load_progress::advance(1);
                 rows.sort_by_key(|r| (r.0, r.1));
                 let p = prices.get_mut(&code).unwrap();
                 p.has_feed = true;
@@ -604,7 +615,9 @@ impl Day {
                 }
             }
         }
+        super::load_progress::phase("构建 ETF 行情缓存", quotes.len() as u64);
         for series in quotes.values_mut() {
+            super::load_progress::advance(1);
             series.0.sort_by_key(|r| (r.0, r.1));
             let mut traded = false;
             let mut last = None;
