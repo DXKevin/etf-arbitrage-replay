@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { QuoteRule, QuoteSettings } from './ExecutionQuotes';
 
-export type Order = { id: number; batch: number; etf: string; code: string; side: string; time: number; quantity: number; filled: number; remaining: number; limit: number | null; average: number | null; amount: number; status: string; reason: string; cancelable: boolean; retryable: boolean };
+export type Order = { id: number; batch: number; etf: string; code: string; side: string; time: number; quantity: number; filled: number; remaining: number; requeues: number; limit: number | null; average: number | null; amount: number; status: string; reason: string; cancelable: boolean; retryable: boolean };
 export type Fill = { id: number; order: number; code: string; side: string; time: number; snapshot_time: number; price: number; quantity: number; amount: number; level: number };
 type Conversion = { id: number; time: number; code: string; direction: string; units: number; quantity: number; cash_component: number; substitution_cash: number; fee: number; cash_flow: number; status: string; reason: string };
 type Cycle = { id: number; code: string; direction: string; units: number; phase: number; status: string; message: string; started: number; updated: number };

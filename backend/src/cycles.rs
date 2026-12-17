@@ -384,6 +384,37 @@ mod tests {
         assert_eq!(s.runtime.view(T + 3000), expected);
     }
     #[test]
+    fn cycle_remains_locked_during_sell_requote_then_completes_once() {
+        let mut s = session();
+        s.markets.insert(
+            "ETF.SH".into(),
+            Arc::new(Market {
+                frames: vec![
+                    frame(T, Some(2.), 2., 10, 1., 10),
+                    frame(T + 3000, Some(1.), 1., 10, 1., 10),
+                ],
+                error: None,
+            }),
+        );
+        start(&mut s, true);
+        s.advance(T + 4999);
+        assert!(s.runtime.cycle_unfinished());
+        assert_eq!(s.runtime.frozen("ETF.SH"), 10);
+        assert_eq!(s.runtime.orders[1].filled, 0);
+        s.advance(T + 5000);
+        assert!(!s.runtime.cycle_unfinished());
+        assert_eq!(s.runtime.cycles[0].status, "已完成");
+        assert_eq!(s.runtime.orders.len(), 2);
+        assert_eq!(s.runtime.orders[1].requeues, 1);
+        assert_eq!(s.runtime.orders[1].filled, 10);
+        assert_eq!(s.runtime.conversions.len(), 1);
+        assert_eq!(s.runtime.frozen("ETF.SH"), 0);
+        let expected = s.view();
+        s.advance(T - 1);
+        s.advance(T + 5000);
+        assert_eq!(s.view(), expected);
+    }
+    #[test]
     fn redemption_waits_for_stock_quote_and_never_sells_before_conversion() {
         let mut s = session();
         start(&mut s, false);

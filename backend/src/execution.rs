@@ -17,6 +17,8 @@ use cycles::{Cycle, CycleSpec, quoted_price};
 
 #[path = "account.rs"]
 mod account;
+#[path = "requote.rs"]
+mod requote;
 
 const SCALE: f64 = 1_000_000.;
 fn price(v: f64) -> Option<u64> {
@@ -163,6 +165,8 @@ struct Order {
     time: u32,
     filled: u64,
     amount: u128,
+    retry_at: Option<u32>,
+    requeues: u64,
     status: &'static str,
     reason: String,
 }
@@ -255,6 +259,7 @@ impl Runtime {
                     available_cash -= reserve;
                 }
                 order.status = "挂单";
+                order.retry_at = requote::deadline(time);
             }
             let previously_filled = order.filled;
             let levels = if order.spec.buy {
@@ -286,6 +291,11 @@ impl Runtime {
                 }
                 let value = level.price as u128 * quantity as u128;
                 order.filled += quantity;
+                order.retry_at = if order.filled < order.spec.quantity {
+                    requote::deadline(time)
+                } else {
+                    None
+                };
                 order.amount += value;
                 level.quantity -= quantity;
                 let position = self.positions.entry(code.into()).or_default();
@@ -351,6 +361,12 @@ impl Runtime {
                         time: command.time,
                         filled: 0,
                         amount: 0,
+                        retry_at: if status == "挂单" {
+                            requote::deadline(command.time)
+                        } else {
+                            None
+                        },
+                        requeues: 0,
                         status,
                         reason: reason.unwrap_or_default(),
                     });
@@ -385,7 +401,7 @@ impl Runtime {
     }
     fn view(&self, time: u32) -> Value {
         let orders: Vec<_> = self.orders.iter().rev().map(|o| json!({"id":o.spec.id,"batch":o.spec.batch,"etf":o.spec.etf,"code":o.spec.code,"asset":o.spec.asset,"side":if o.spec.buy {"买入"}else{"卖出"},"time":o.time,
-            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !self.cycle_unfinished() && !self.orders.iter().any(|r|r.spec.rule["retry_of"]==o.spec.id)})).collect();
+            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"requeues":o.requeues,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !self.cycle_unfinished() && !self.orders.iter().any(|r|r.spec.rule["retry_of"]==o.spec.id)})).collect();
         let fills: Vec<_> = self.fills.iter().enumerate().rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
         let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":self.frozen(code),"available":self.available(code)})).collect();
         json!({"account":self.account_view(),"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
@@ -442,7 +458,9 @@ impl Session {
             events.push((c.time, 1, String::new(), i));
         }
         events.sort();
-        for (time, kind, code, i) in events {
+        let mut events = events.into_iter().peekable();
+        while let Some((time, kind, code, i)) = events.next() {
+            self.runtime.run_requotes(time, false);
             if kind == 0 {
                 if let Some(price) = self.markets[&code].frames[i].last {
                     self.runtime.last_prices.insert(code.clone(), price);
@@ -452,11 +470,18 @@ impl Session {
                     .insert(code.clone(), (i, self.markets[&code].frames[i].clone()));
                 self.runtime.match_code(&code, time);
             } else {
+                // Live requests advance through this instant before appending their command.
+                self.runtime.run_requotes(time, true);
                 self.runtime.apply(&self.commands[i]);
                 self.cursor = i + 1;
             }
             self.runtime.tick_cycles(time);
+            // All snapshots at the deadline arrive before repricing.
+            if events.peek().is_none_or(|next| next.0 != time) {
+                self.runtime.run_requotes(time, true);
+            }
         }
+        self.runtime.run_requotes(target, true);
         self.clock = target;
         self.started = true;
     }
@@ -880,7 +905,7 @@ mod tests {
             quantity: qty,
             limit: price(px),
             error: None,
-            rule: Value::Null,
+            rule: json!({"mode":"fixed","price":px}),
         }
     }
     fn session(frames: Vec<Frame>) -> Session {
