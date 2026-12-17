@@ -22,9 +22,17 @@
 .real-app .detail-container { min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; }
 .real-app .detail-container > .detail-area { height: 100%; }
 .real-app .market-scroll { overflow-x: auto; overflow-y: auto; scrollbar-width: auto; scrollbar-color: #9caea3 #edf1ee; }
-.real-app .market-table { min-width: 1100px; width: 1100px; table-layout: fixed; }
+.real-app .market-table { min-width: 1100px; width: 100%; table-layout: fixed; }
 .real-app .market-table td { overflow: hidden; text-overflow: ellipsis; }
 .real-app .market-table th:nth-child(2) { width: 190px; }
+.real-app .virtual-etf-table th { height: 28px; }
+.real-app .virtual-etf-table tr[data-etf-row] > td { height: 28px; line-height: 26px; padding-top: 0; padding-bottom: 0; }
+.real-app .virtual-etf-table tr.virtual-spacer > td { padding: 0; border: 0; line-height: 0; }
+.real-app .virtual-etf-table tr.virtual-spacer { background: transparent; pointer-events: none; }
+.real-app .virtual-etf-table tr[data-etf-row] { background: white; }
+.real-app .virtual-etf-table tr.stripe { background: #f7f9f6; }
+.real-app .virtual-etf-table tr[data-etf-row]:hover { background: #edf4ee; }
+.real-app .virtual-etf-table tr.selected { background: #dcefe4; }
 .real-app .real-depth .stacked-book { table-layout: auto; }
 .real-app .real-depth .stacked-book th { width: auto; }
 .real-app .real-depth .stacked-book td,.real-app .real-depth .stacked-book th { padding: 3px 8px; font-size: 11px; }
