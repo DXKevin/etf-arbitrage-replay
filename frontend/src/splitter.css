@@ -25,6 +25,9 @@
 .real-app .market-table { min-width: 1540px; width: 100%; table-layout: fixed; }
 .real-app .market-table td { overflow: hidden; text-overflow: ellipsis; }
 .real-app .market-table th:nth-child(2) { width: 190px; }
+.real-app .market-table th:first-child { width: 100px; text-align: left; }
+.real-app .market-table tr[data-etf-row] > td:first-child { text-align: left; }
+.real-app .market-table th:nth-child(2) { text-align: left; }
 .real-app .virtual-etf-table th { height: 28px; }
 .real-app .virtual-etf-table tr[data-etf-row] > td { height: 28px; line-height: 26px; padding-top: 0; padding-bottom: 0; }
 .real-app .virtual-etf-table tr.virtual-spacer > td { padding: 0; border: 0; line-height: 0; }
