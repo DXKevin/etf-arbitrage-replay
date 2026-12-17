@@ -98,3 +98,10 @@
   .real-app .console-grid { grid-template-columns: minmax(0,1fr); row-gap: 8px; }
   .panel-divider { display: none; }
 }
+
+.real-trade .direction .premium-direction { color: #c43d35; background: #fff0ee; border: 1px solid #efc2bd; }
+.real-trade .direction .premium-direction:hover { background: #fbe0dc; }
+.real-trade .direction .premium-direction.chosen { background: #c43d35; border-color: #c43d35; color: white; }
+.real-trade .direction .discount-direction { color: #087a54; background: #eaf5ef; border: 1px solid #b9dccc; }
+.real-trade .direction .discount-direction:hover { background: #d6eddf; }
+.real-trade .direction .discount-direction.chosen { background: #087a54; border-color: #087a54; color: white; }
