@@ -72,7 +72,7 @@ pub async fn query(
     })
 }
 
-fn number(row: &Value, key: &str) -> Option<f64> {
+pub(crate) fn number(row: &Value, key: &str) -> Option<f64> {
     row[key]
         .as_f64()
         .or_else(|| row[key].as_str()?.parse().ok())
@@ -122,7 +122,7 @@ fn visit(
     )
 }
 
-fn visit_options(
+pub(crate) fn visit_options(
     client: &QuantStoneClient,
     dataset: &str,
     options: &ReadOptions,
@@ -231,7 +231,7 @@ fn suspended_reference(
     }))
 }
 
-fn millis(row: &Value) -> Option<u32> {
+pub(crate) fn millis(row: &Value) -> Option<u32> {
     let s = if let Some(t) = row["snapshot_time"].as_i64() {
         t.to_string()
     } else {

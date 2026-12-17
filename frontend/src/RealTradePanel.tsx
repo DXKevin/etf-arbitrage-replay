@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import { show, type Row } from './real-data';
 import EtfDetailsDialog from './EtfDetailsDialog';
+import { useVolumeReference } from './useVolumeReference';
 
-export default function RealTradePanel({ code, date, name, pcf, current }: {
-  code: string; date: string; name: string; pcf?: Row; current?: Row;
+export default function RealTradePanel({ code, date, name, pcf, current, clock, reload }: {
+  code: string; date: string; name: string; pcf?: Row; current?: Row; clock: number; reload: number;
 }) {
   const [direction, setDirection] = useState('申购');
   const [units, setUnits] = useState(1);
   const [tab, setTab] = useState('套利周期');
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const { data: reference, error: referenceError } = useVolumeReference(code, date, clock, units, reload);
   const unit = typeof pcf?.creation_redemption_unit === 'number' ? pcf.creation_redemption_unit : null;
-  const quantity = unit === null ? null : unit * units;
-  const cash = typeof pcf?.estimated_cash_component === 'number' ? pcf.estimated_cash_component * units : null;
+  const quantity = reference?.quantity;
+  const cash = reference?.cash;
   const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回股票', '卖出股票篮子'];
   return <>
     {detailsOpen && <EtfDetailsDialog code={code} date={date} onClose={() => setDetailsOpen(false)}/>}
@@ -21,6 +23,15 @@ export default function RealTradePanel({ code, date, name, pcf, current }: {
       </div>
       <div className="direction"><button className={direction === '申购' ? 'chosen' : ''} onClick={() => setDirection('申购')}>溢价申购套利</button><button className={direction === '赎回' ? 'chosen blue' : ''} onClick={() => setDirection('赎回')}>折价赎回套利</button></div>
       <div className="configuration"><div><label>最小申赎单位</label><b>{show(unit)} <small>份</small></b></div><div><label>本次 ETF 数量</label><b>{show(quantity)} <small>份</small></b></div><div><label htmlFor="real-units">申赎单位数</label><input id="real-units" type="number" min="1" step="1" value={units} onChange={e => setUnits(Math.max(1, Math.floor(+e.target.value) || 1))}/></div></div>
+      <section className="volume-reference" aria-label="成交量参考预警（估算）">
+        <div className="volume-reference-heading"><b>成交量参考预警 <small>估算</small></b><span>累计成交量 <strong>{show(reference?.volume)}</strong> 份</span></div>
+        <table><thead><tr><th>预警阈值 {show(reference?.warning_threshold_percent)}%</th><th>申购</th><th>赎回</th></tr></thead><tbody>
+          <tr><th>上限 / 份</th>{[reference?.creation, reference?.redemption].map((r,i)=><td key={i}>{r?.unlimited ? '不限额' : show(r?.limit)}</td>)}</tr>
+          <tr><th>成交量 / 上限</th>{[reference?.creation, reference?.redemption].map((r,i)=><td key={i}>{r?.comparison_percent == null ? '—' : show(r.comparison_percent,1)+'%'}</td>)}</tr>
+          <tr><th>参考预警</th>{[reference?.creation, reference?.redemption].map((r,i)=><td key={i} className={'volume-status '+(r?.status ?? 'unknown')}>{r?.label ?? '—'}</td>)}</tr>
+        </tbody></table>
+        {referenceError && <div role="alert" className="reference-error">{referenceError}</div>}
+      </section>
       <div className="estimate"><div><span>预计净收益</span><strong>待计算</strong><span>等待成分股行情与申赎估值</span></div>
         <dl><div><dt>ETF 买一 / 卖一</dt><dd>{show(current?.bid_price_1)} / {show(current?.offer_price_1)}</dd></div>
           <div><dt>{direction === '申购' ? '股票篮子买入成本' : '股票篮子卖出收入'}</dt><dd>待计算</dd></div>

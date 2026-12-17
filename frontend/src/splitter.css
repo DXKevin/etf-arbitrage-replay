@@ -45,6 +45,16 @@
 .real-app .real-depth .stacked-book td,.real-app .real-depth .stacked-book th { padding: 2px 8px; font-size: 11px; }
 .real-app .real-depth .stacked-book td:first-child,.real-app .real-depth .stacked-book th:first-child { text-align: left; }
 .stacked-book .book-midpoint { background: #e6f3ed; font-weight: 600; }
+.volume-reference { padding: 8px 0; border-bottom: 1px solid #dce2de; }
+.volume-reference-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin-bottom: 5px; font-size: 11px; }
+.volume-reference-heading small { margin-left: 4px; color: #936418; }
+.volume-reference table { table-layout: fixed; }
+.volume-reference th,.volume-reference td { padding: 4px 3px; font-size: 11px; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+.volume-reference th:first-child { text-align: left; width: 32%; }
+.volume-reference tbody th { background: transparent; border-bottom: 1px solid #edf0ed; }
+.volume-status.near { color: #946100; background: #fff4d9; font-weight: 600; }
+.volume-status.reached { color: #ad3329; background: #ffebe8; font-weight: 600; }
+.reference-error { color: #ad3329; font-size: 11px; overflow-wrap: anywhere; }
 .real-app .market-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
 .real-app .market-scroll::-webkit-scrollbar-thumb { background: #9caea3; border: 2px solid #edf1ee; border-radius: 6px; }
 .real-app .market-scroll::-webkit-scrollbar-track { background: #edf1ee; }

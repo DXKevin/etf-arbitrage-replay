@@ -8,6 +8,7 @@ use quantstone_sdk::{QuantStoneClient, ReadOptions};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 mod iopv;
+mod volume_reference;
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
@@ -98,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/data/{dataset}/{operation}", get(query))
         .route("/api/iopv", get(iopv::query))
+        .route("/api/volume-reference", get(volume_reference::query))
         .with_state(base);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Replay API listening on {address}");

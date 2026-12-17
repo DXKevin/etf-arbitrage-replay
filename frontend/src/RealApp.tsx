@@ -98,7 +98,7 @@ export default function RealApp() {
       <div className="console-grid">
         <section className="panel market-panel"><div className="market-toolbar"><input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span></div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}/></section>
         <PanelDivider/>
-        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} current={current}/>
+        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} current={current} clock={clock} reload={reload}/>
           <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div>{depthStatus && <div className="depth-controls"><span>{depthStatus}</span></div>}
 
           <div className="real-book-meta">{current ? snapshotTime(current) : depth.length ? '当前时刻尚无快照' : '尚无盘口'}</div>

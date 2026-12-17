@@ -82,6 +82,16 @@ Vite 将 `/api` 转发至 Rust 接口。接口通过 QuantStone Rust SDK 读取 
 - 原始快照中的空值、零值、增量和未匹配记录不补齐，不生成假行情。行情量保留源值。
 - 真实模式已接入原始 IOPV；套利净收益、现金替代结算及执行模型仍待实现。
 
+## 成交量参考预警（估算）
+
+`GET /api/volume-reference?date=2025-11-13&code=588170.SH&time=34200000&units=1`。
+后端按日期和 ETF 缓存 PCF 与累计成交量序列，按回放时钟取不晚于该时刻的最近有效 `total_volume_trade`（份），不累加快照中的累计值。缺失时返回空值，支持时间回退；`refresh=1` 重新读取。
+
+- 用同一份二级市场累计成交量分别除以申购上限、赎回上限。比例达到 90% 提示接近上限，达到 100% 提示成交量达到上限。阈值和状态判断位于 Rust 后端。
+- 这是成交量参考指标，不代表实际累计申赎、不计算实际剩余额度，也不据此限制下单。
+- 沪深 PCF 数量上限为 0 表示不做数量控制，展示“不限额”；申赎是否开放仍按独立的 PCF 状态。参见 [上交所接口规格](https://www.sse.com.cn/services/tradingtech/development/c/10810427/files/ef6b5d85268c4a83b99248a3c1d353ae.pdf) 和 [深交所基金公司数据接口规范](https://www.szse.cn/marketServices/technicalservice/interface/P020240809675798875168.pdf)。
+- 上限解析、成交量对比、预警等级、本次 ETF 数量及现金差额乘单位数均在后端完成；前端仅发送代码、日期、时钟及单位数，格式化显示后端结果。
+
 ## 原始 IOPV
 
 `GET /api/iopv?date=2025-11-13&time=34200000`，`time` 为交易所本地时间从零点起的毫秒数。
