@@ -31,7 +31,6 @@ export default function RealTradePanel({ code, date, name, pcf, current }: {
       <div className="execution-heading"><h3>人工执行</h3><span>真实回放执行待接入</span></div>
       <div className="steps">{steps.map((step, i) => <button key={step} disabled title="真实数据执行模型尚未接入"><span>0{i + 1}</span>{step}</button>)}</div>
       <div className="execution-actions"><button className="primary" disabled>启动整轮套利</button><button disabled>暂停后续步骤</button></div>
-      <p className="model-note">{pcf ? '已读取 PCF。' : '当前日期缺少 PCF。'}行情和资料已接入；成本、费用与执行模型尚未就绪，当前不能提交真实数据回放委托。</p>
     </section>
     <section className="panel records"><div className="records-header"><div className="tabs">{['套利周期', '委托与成交', '剩余持仓', '事件日志'].map(t => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}</div></div><div className="empty"><b>{tab === '套利周期' ? '暂无套利周期' : tab === '委托与成交' ? '暂无委托与成交' : tab === '剩余持仓' ? '暂无持仓' : '暂无执行事件'}</b><span>当前标的 {code} · {date}</span></div></section>
   </>;
