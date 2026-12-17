@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { show, type Row } from './real-data';
 
 const ROW_HEIGHT = 28;
@@ -15,9 +15,10 @@ const columns = [
 type Props = {
   rows: Row[]; selected: string; loading: boolean; sort: string; descending: boolean;
   onSelect: (code: string) => void; onSort: (key: string) => void;
+  favorites: string[]; onToggleFavorite: (code: string) => void; emptyContent?: ReactNode;
 };
 
-export default memo(function VirtualEtfTable({ rows, selected, loading, sort, descending, onSelect, onSort }: Props) {
+export default memo(function VirtualEtfTable({ rows, selected, loading, sort, descending, onSelect, onSort, favorites, onToggleFavorite, emptyContent }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(0);
@@ -90,13 +91,16 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
           aria-rowindex={start + index + 2} aria-selected={row.ts_code === selected}
           className={(row.ts_code === selected ? 'selected ' : '') + ((start + index) % 2 ? 'stripe' : '')}
           onClick={() => onSelect(String(row.ts_code))}>
-          <td className="frozen-column" style={{ left: 0 }}><button className="symbol-button" onClick={e => { e.stopPropagation(); onSelect(String(row.ts_code)); }}>{show(row.ts_code)}</button></td>
+          <td className="frozen-column" style={{ left: 0 }}><button className="watchlist-star" aria-pressed={favorites.includes(String(row.ts_code))}
+            aria-label={`${favorites.includes(String(row.ts_code)) ? '移除自选' : '添加自选'} ${row.ts_code}`}
+            title={favorites.includes(String(row.ts_code)) ? '移除自选' : '添加自选'}
+            onClick={e => { e.stopPropagation(); onToggleFavorite(String(row.ts_code)); }}>{favorites.includes(String(row.ts_code)) ? '★' : '☆'}</button><button className="symbol-button" onClick={e => { e.stopPropagation(); onSelect(String(row.ts_code)); }}>{show(row.ts_code)}</button></td>
           <td className="fund-name frozen-column" style={{ left: displayedWidths[0] }} title={show(row.csname ?? row.etf_name)}>{show(row.csname ?? row.etf_name)}</td>
           {columns.slice(2).map(([key]) => <td key={key} title={key.endsWith('iopv') && row[key] == null ? String(row.iopv_status ?? '待计算') : show(row[key])}>{show(row[key], key.endsWith('iopv') ? 4 : 2)}</td>)}
         </tr>)}
         {end < rows.length && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={columns.length} style={{ height: (rows.length - end) * ROW_HEIGHT }}/></tr>}
       </tbody>
     </table>
-    {!loading && !rows.length && <div className="empty">无匹配数据</div>}
+    {!loading && !rows.length && <div className="empty">{emptyContent ?? '无匹配数据'}</div>}
   </div>;
 });

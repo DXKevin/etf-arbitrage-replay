@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import VirtualEtfTable from './VirtualEtfTable';
 import { useIopv } from './useIopv';
+import { useWatchlist } from './useWatchlist';
 import PanelDivider from './PanelDivider';
 import { snapshotMillis, latestSnapshot, clockText } from './replay-clock';
 import RealTradePanel from './RealTradePanel';
@@ -14,6 +15,7 @@ export default function RealApp() {
   const [depth, setDepth] = useState<Row[]>([]), [depthStatus, setDepthStatus] = useState('尚未加载');
   const [clock, setClock] = useState(34200000), [playing, setPlaying] = useState(false), [speed, setSpeed] = useState(1);
   const [reload, setReload] = useState(0);
+  const { codes: favorites, onlyFavorites, toggleFavorite, setOnlyFavorites } = useWatchlist();
   const { valuations, error: iopvError } = useIopv(date, clock, reload);
   const [sort, setSort] = useState('ts_code'), [descending, setDescending] = useState(false);
   useEffect(() => {
@@ -71,14 +73,14 @@ export default function RealApp() {
       const code = String(value.ts_code);
       if (map.has(code)) Object.assign(map.get(code)!, value);
     }
-    return [...map.values()].filter(r => r.ann_date && (String(r.ts_code) + String(r.csname ?? r.etf_name ?? '')).toLowerCase().includes(search.toLowerCase()))
+    return [...map.values()].filter(r => r.ann_date && (!onlyFavorites || favorites.includes(String(r.ts_code))) && (String(r.ts_code) + String(r.csname ?? r.etf_name ?? '')).toLowerCase().includes(search.toLowerCase()))
       .sort((a,b) => {
         const x = a[sort], y = b[sort];
         if (x == null) return y == null ? 0 : 1;
         if (y == null) return -1;
         return (typeof x === 'number' && typeof y === 'number' ? x-y : String(x).localeCompare(String(y))) * (descending ? -1 : 1);
       });
-  }, [basic, pcfs, date, search, sort, descending, valuations]);
+  }, [basic, pcfs, date, search, sort, descending, valuations, favorites, onlyFavorites]);
   const selectedBasic = basic.find(r => r.ts_code === selected);
   const pcf = pcfs.filter(r => r.ts_code === selected).sort((a,b) => String(b.trade_date).localeCompare(String(a.trade_date)))[0];
   const times = useMemo(() => depth.map(snapshotMillis), [depth]);
@@ -96,7 +98,12 @@ export default function RealApp() {
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
       {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}
       <div className="console-grid">
-        <section className="panel market-panel"><div className="market-toolbar"><input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span></div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}/></section>
+        <section className="panel market-panel"><div className="market-toolbar">
+          <button className={!onlyFavorites ? 'active' : ''} aria-pressed={!onlyFavorites} onClick={() => setOnlyFavorites(false)}>全部</button>
+          <button className={onlyFavorites ? 'active' : ''} aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(true)}>自选</button>
+          <input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span>
+        </div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}
+          favorites={favorites} onToggleFavorite={toggleFavorite} emptyContent={onlyFavorites ? <><span>{search ? '无匹配自选' : '暂无当日有 PCF 的自选标的'}</span><button onClick={() => { setOnlyFavorites(false); setSearch(''); }}>添加标的</button></> : undefined}/></section>
         <PanelDivider/>
         <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} current={current} clock={clock} reload={reload}/>
           <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div>{depthStatus && <div className="depth-controls"><span>{depthStatus}</span></div>}
