@@ -127,6 +127,8 @@ impl Runtime {
         } else {
             spec.stocks.clone()
         };
+        let requested_cash =
+            (spec.component + spec.substitution) * if spec.create { -1. } else { 1. } - spec.fee;
         let reason = spec
             .error
             .clone()
@@ -169,6 +171,11 @@ impl Runtime {
                     .filter(|limit| completed + spec.quantity as u128 > *limit as u128)
                     .map(|_| "本回放账户累计申赎份额超过 PCF 上限".into())
             });
+        let reason = reason.or_else(|| {
+            (requested_cash < 0.
+                && (requested_cash.abs() * SCALE).round() as u128 > self.available_cash())
+            .then(|| "可用资金不足，无法支付申赎现金及费用".into())
+        });
         let success = reason.is_none();
         let cash = if success {
             (spec.component + spec.substitution) * if spec.create { -1. } else { 1. } - spec.fee
@@ -224,6 +231,50 @@ mod tests {
             T,
             None,
         )
+    }
+    #[test]
+    fn conversion_cannot_spend_reserved_cash_and_pending_settlement_is_unpriced() {
+        let p = plan();
+        let mut r = Runtime::default();
+        r.capital = super::super::account::Capital(7_000_000);
+        r.positions
+            .extend([("A.SH".into(), 10), ("B.SH".into(), 20)]);
+        r.apply(&Command {
+            time: T,
+            action: Action::Submit(vec![Spec {
+                id: 10,
+                batch: 10,
+                etf: "X.SH".into(),
+                code: "X.SH".into(),
+                asset: "etf".into(),
+                buy: true,
+                quantity: 1,
+                limit: price(1.),
+                error: None,
+                rule: Value::Null,
+            }]),
+        });
+        let positions = r.positions.clone();
+        r.convert(&conversion(1, true, 1, &p), T);
+        assert_eq!(r.positions, positions);
+        assert_eq!(r.spent, 0);
+        assert_eq!(r.conversions[0]["status"], "已拒绝");
+        assert_eq!(
+            r.account_view()["pending_settlements"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        r.apply(&Command {
+            time: T,
+            action: Action::Cancel(10),
+        });
+        r.convert(&conversion(2, true, 1, &p), T);
+        let a = r.account_view();
+        assert_eq!(a["cash_balance"], 0.);
+        assert_eq!(a["pending_settlements"][0]["estimated_cash_component"], -5.);
+        assert!(a["pending_settlements"][0]["cash_adjustment"].is_null());
     }
     #[test]
     fn converts_scaled_physical_basket_and_directional_fixed_cash_atomically() {

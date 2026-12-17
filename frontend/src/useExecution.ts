@@ -5,7 +5,8 @@ export type Order = { id: number; batch: number; etf: string; code: string; side
 export type Fill = { id: number; order: number; code: string; side: string; time: number; snapshot_time: number; price: number; quantity: number; amount: number; level: number };
 type Conversion = { id: number; time: number; code: string; direction: string; units: number; quantity: number; cash_component: number; substitution_cash: number; fee: number; cash_flow: number; status: string; reason: string };
 type Cycle = { id: number; code: string; direction: string; units: number; phase: number; status: string; message: string; started: number; updated: number };
-type ExecutionState = { cycles: Cycle[]; conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
+type Account = { initial_capital: number; cash_balance: number; frozen_cash: number; available_cash: number; market_value: number | null; equity: number | null; pnl: number | null; missing_prices: number; configurable: boolean; pending_settlements: { id: number; time: number; code: string; direction: string; units: number; estimated_cash_component: number; final_cash_component: number | null; cash_adjustment: number | null; status: string }[] };
+type ExecutionState = { account: Account; cycles: Cycle[]; conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
 const uniqueId = () => `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')}`;
 
 export function useExecution(date: string, clock: number) {
@@ -61,6 +62,7 @@ export function useExecution(date: string, clock: number) {
     stopCycle: (cycle_id: number) => action('stop_cycle', { cycle_id }),
     retry: (order_id: number) => action('retry', { order_id }),
     cancel: (order_id: number) => action('cancel', { order_id }),
+    configureAccount: (initial_capital: number) => action('configure_account', { initial_capital }),
     reset: () => action('reset'),
   };
 }

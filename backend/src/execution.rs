@@ -15,6 +15,9 @@ use conversion::Conversion;
 mod cycles;
 use cycles::{Cycle, CycleSpec, quoted_price};
 
+#[path = "account.rs"]
+mod account;
+
 const SCALE: f64 = 1_000_000.;
 fn price(v: f64) -> Option<u64> {
     (v.is_finite() && v > 0.)
@@ -194,6 +197,8 @@ struct Command {
 }
 #[derive(Default)]
 struct Runtime {
+    capital: account::Capital,
+    last_prices: HashMap<String, u64>,
     orders: Vec<Order>,
     fills: Vec<Fill>,
     positions: BTreeMap<String, u64>,
@@ -220,6 +225,7 @@ impl Runtime {
             .saturating_sub(self.frozen(code))
     }
     fn match_code(&mut self, code: &str, time: u32) {
+        let mut available_cash = self.available_cash();
         let Some((_, book)) = self.books.get_mut(code) else {
             return;
         };
@@ -236,6 +242,17 @@ impl Runtime {
                 order.spec.limit = quoted_price(Some(book), &order.spec.rule);
                 if order.spec.limit.is_none() {
                     continue;
+                }
+                if order.spec.buy {
+                    let reserve = order.spec.limit.unwrap() as u128
+                        * (order.spec.quantity - order.filled) as u128;
+                    if reserve > available_cash {
+                        order.status = "已拒绝";
+                        order.reason = "可用资金不足".into();
+                        self.logs.push(json!({"time":time,"message":format!("委托 {} 已拒绝：可用资金不足", order.spec.id)}));
+                        continue;
+                    }
+                    available_cash -= reserve;
                 }
                 order.status = "挂单";
             }
@@ -275,9 +292,11 @@ impl Runtime {
                 if order.spec.buy {
                     *position += quantity;
                     self.spent += value;
+                    available_cash += (limit - level.price) as u128 * quantity as u128;
                 } else {
                     *position -= quantity;
                     self.received += value;
+                    available_cash += value;
                 }
                 self.fills.push(Fill {
                     order: order.spec.id,
@@ -305,10 +324,20 @@ impl Runtime {
         match &command.action {
             Action::Submit(specs) => {
                 for spec in specs {
-                    let reason = spec.error.clone().or_else(|| {
-                        (!spec.buy && self.available(&spec.code) < spec.quantity)
-                            .then(|| "可用持仓不足".into())
-                    });
+                    let reason = spec
+                        .error
+                        .clone()
+                        .or_else(|| {
+                            (!spec.buy && self.available(&spec.code) < spec.quantity)
+                                .then(|| "可用持仓不足".into())
+                        })
+                        .or_else(|| {
+                            (spec.buy
+                                && spec.limit.is_some_and(|limit| {
+                                    limit as u128 * spec.quantity as u128 > self.available_cash()
+                                }))
+                            .then(|| "可用资金不足".into())
+                        });
                     let status = if reason.is_some() {
                         "已拒绝"
                     } else if spec.limit.is_none() {
@@ -359,7 +388,7 @@ impl Runtime {
             "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !self.cycle_active(&o.spec.etf) && !self.orders.iter().any(|r|r.spec.rule["retry_of"]==o.spec.id)})).collect();
         let fills: Vec<_> = self.fills.iter().enumerate().rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
         let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":self.frozen(code),"available":self.available(code)})).collect();
-        json!({"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
+        json!({"account":self.account_view(),"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
     }
 }
 
@@ -377,9 +406,18 @@ struct Session {
     plans: HashMap<String, Plan>,
 }
 impl Session {
+    fn view(&self) -> Value {
+        let mut result = self.runtime.view(self.clock);
+        result["account"]["configurable"] = json!(self.commands.is_empty());
+        result
+    }
     fn advance(&mut self, target: u32) {
         if target < self.clock {
-            self.runtime = Runtime::default();
+            let capital = self.runtime.capital;
+            self.runtime = Runtime {
+                capital,
+                ..Default::default()
+            };
             self.cursor = 0;
             self.started = false;
         }
@@ -406,6 +444,9 @@ impl Session {
         events.sort();
         for (time, kind, code, i) in events {
             if kind == 0 {
+                if let Some(price) = self.markets[&code].frames[i].last {
+                    self.runtime.last_prices.insert(code.clone(), price);
+                }
                 self.runtime
                     .books
                     .insert(code.clone(), (i, self.markets[&code].frames[i].clone()));
@@ -437,6 +478,9 @@ impl Session {
         }
         let market = Arc::new(Market::load(base, date, code, asset));
         if let Some(i) = market.at(self.clock) {
+            if let Some(price) = market.frames[..=i].iter().rev().find_map(|f| f.last) {
+                self.runtime.last_prices.insert(code.into(), price);
+            }
             self.runtime
                 .books
                 .insert(code.into(), (i, market.frames[i].clone()));
@@ -571,9 +615,18 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
     if action != "advance" {
         let request = string(&body, "request_id")?;
         if s.requests.contains(request) {
-            return Ok(s.runtime.view(time));
+            return Ok(s.view());
         }
         match action {
+            "configure_account" => {
+                if !s.commands.is_empty() {
+                    return Err("请先清空执行记录，再修改初始资金".into());
+                }
+                let capital = number(&body, "initial_capital")
+                    .and_then(price)
+                    .ok_or("初始资金应为有效正数")?;
+                s.runtime.capital = account::Capital(capital as u128);
+            }
             "submit" => {
                 let code = string(&body, "code")?;
                 if s.runtime.cycle_active(code) {
@@ -750,6 +803,11 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                     time,
                     body["fees"].as_str(),
                 );
+                let stocks = s.plans[code].stocks.clone();
+                s.load_market(base, date, code, "etf");
+                for (stock, _) in stocks {
+                    s.load_market(base, date, &stock, "stock");
+                }
                 s.append(Action::Convert(spec));
             }
             "cancel" => {
@@ -773,14 +831,16 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                 }
             }
             "reset" => {
+                let capital = s.runtime.capital;
                 *s = Session::default();
+                s.runtime.capital = capital;
                 s.advance(time);
             }
             _ => return Err("未知执行操作".into()),
         }
         s.requests.insert(request.into());
     }
-    Ok(s.runtime.view(time))
+    Ok(s.view())
 }
 
 #[cfg(test)]

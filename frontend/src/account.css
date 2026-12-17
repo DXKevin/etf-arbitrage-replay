@@ -6,3 +6,11 @@
 .account-cash dd { margin-top: 5px; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .account-panel .execution-scroll th:not(:first-child),.account-panel .execution-scroll td:not(:first-child) { text-align: right; }
 .account-panel .account-empty { text-align: center; padding: 18px; color: #526259; }
+
+.account-config { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #dce2de; }
+.account-config input { width: 150px; height: 26px; }
+.account-config button { height: 26px; }
+.account-cash { margin: 0; gap: 10px 16px; }
+.account-cash dd { margin-left: 0; font-variant-numeric: tabular-nums; }
+.account-profit { color: #c63932; }
+.account-loss { color: #00835f; }

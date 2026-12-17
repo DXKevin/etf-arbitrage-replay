@@ -11,7 +11,7 @@ export default function ExecutionRecords({ execution, ...chart }: { execution: E
   const count = tab === '整轮' ? data?.cycles?.length : tab === '申赎' ? data?.conversions?.length : tab === '委托' ? data?.orders.length : tab === '成交' ? data?.fills.length : tab === '持仓' ? data?.positions.length : data?.logs.length;
   return <section className="panel records execution-records">
     <div className="records-header"><div className="tabs">{['分时', '账户', '整轮', '委托', '成交', '申赎', '持仓', '事件日志'].map(t => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}</div>
-      {tab !== '分时' && <>{tab !== '账户' && <span>{count ?? 0} 条</span>}<button disabled={execution.busy || !(data?.orders.length || data?.conversions?.length || data?.cycles?.length)} onClick={() => void execution.reset()} title="清空当前回放日的委托、成交、申赎和持仓">清空执行</button></>}
+      {tab !== '分时' && <>{tab !== '账户' && <span>{count ?? 0} 条</span>}<button disabled={execution.busy || !data || data.account.configurable} onClick={() => void execution.reset()} title="清空当前回放日的委托、成交、申赎和持仓">清空执行</button></>}
     </div>
     {tab !== '分时' && tab !== '账户' && !!(data?.orders.length || data?.conversions?.length || data?.cycles?.length) && <div className="execution-totals"><span>支出 {show(data!.spent, 2)}</span><span>收入 {show(data!.received, 2)}</span><span>现金流 {show(data!.cash_flow, 2)} 元</span></div>}
     {tab !== '分时' && execution.error && <div className="reference-error" role="alert">{execution.error}</div>}
