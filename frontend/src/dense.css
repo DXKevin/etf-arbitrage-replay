@@ -94,3 +94,6 @@ footer { padding-top: 6px; }
   .market-toolbar input { width: 115px; }
   .realized { width: auto; margin-left: auto; }
 }
+
+.real-trade .execution-step-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.real-trade .execution-step-row button { overflow: hidden; padding: 7px 2px; }

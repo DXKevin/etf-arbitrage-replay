@@ -385,7 +385,7 @@ impl Runtime {
     }
     fn view(&self, time: u32) -> Value {
         let orders: Vec<_> = self.orders.iter().rev().map(|o| json!({"id":o.spec.id,"batch":o.spec.batch,"etf":o.spec.etf,"code":o.spec.code,"asset":o.spec.asset,"side":if o.spec.buy {"买入"}else{"卖出"},"time":o.time,
-            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !self.cycle_active(&o.spec.etf) && !self.orders.iter().any(|r|r.spec.rule["retry_of"]==o.spec.id)})).collect();
+            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !self.cycle_unfinished() && !self.orders.iter().any(|r|r.spec.rule["retry_of"]==o.spec.id)})).collect();
         let fills: Vec<_> = self.fills.iter().enumerate().rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
         let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":self.frozen(code),"available":self.available(code)})).collect();
         json!({"account":self.account_view(),"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
@@ -629,8 +629,8 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
             }
             "submit" => {
                 let code = string(&body, "code")?;
-                if s.runtime.cycle_active(code) {
-                    return Err("该 ETF 正在执行整轮套利，请先停止整轮".into());
+                if s.runtime.cycle_unfinished() {
+                    return Err("当前整轮尚未完成，不能提交新的手动操作".into());
                 }
                 let asset = string(&body, "asset")?;
                 if !["etf", "stock"].contains(&asset) {
@@ -743,8 +743,8 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                 if !matches!(old.status, "已拒绝" | "已撤单") {
                     return Err("仅可重试被拒绝或已撤销的剩余数量".into());
                 }
-                if s.runtime.cycle_active(&old.spec.etf) {
-                    return Err("请先停止该 ETF 的整轮执行".into());
+                if s.runtime.cycle_unfinished() {
+                    return Err("当前整轮尚未完成，不能提交新的手动操作".into());
                 }
                 let mut spec = old.spec.clone();
                 spec.quantity -= old.filled;
@@ -779,8 +779,8 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
             }
             "convert" => {
                 let code = string(&body, "code")?;
-                if s.runtime.cycle_active(code) {
-                    return Err("请先停止该 ETF 的整轮执行".into());
+                if s.runtime.cycle_unfinished() {
+                    return Err("当前整轮尚未完成，不能提交新的手动操作".into());
                 }
                 let direction = string(&body, "direction")?;
                 if !["申购", "赎回"].contains(&direction) {

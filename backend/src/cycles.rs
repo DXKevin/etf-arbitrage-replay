@@ -70,10 +70,8 @@ impl Cycle {
     }
 }
 impl Runtime {
-    pub(super) fn cycle_active(&self, code: &str) -> bool {
-        self.cycles
-            .iter()
-            .any(|c| c.spec.code == code && c.active())
+    pub(super) fn cycle_unfinished(&self) -> bool {
+        self.cycles.iter().any(|c| c.status != "已完成")
     }
     pub(super) fn stop_cycle(&mut self, id: u64, time: u32, status: &'static str, message: &str) {
         let Some(c) = self
@@ -194,8 +192,8 @@ impl Session {
         if !["申购", "赎回"].contains(&direction) {
             return Err("未知套利方向".into());
         }
-        if self.runtime.cycle_active(code) {
-            return Err("该 ETF 已有正在执行的整轮".into());
+        if self.runtime.cycle_unfinished() {
+            return Err("当前整轮尚未完成，不能开始下一轮".into());
         }
         if self
             .runtime
@@ -419,6 +417,58 @@ mod tests {
         s.append(Action::StopCycle(id));
         s.advance(T + 3000);
         assert!(s.runtime.positions.is_empty());
+    }
+    #[test]
+    fn locks_all_symbols_until_final_sell_completes_and_relocks_on_rewind() {
+        let mut s = session();
+        start(&mut s, true);
+        let other = json!({"code":"OTHER.SH","direction":"赎回"});
+        for time in [T, T + 1000, T + 2000] {
+            s.advance(time);
+            assert!(s.runtime.cycle_unfinished());
+            assert!(
+                s.prepare_cycle("test", "2025-11-13", time, &other)
+                    .err()
+                    .unwrap()
+                    .contains("尚未完成")
+            );
+        }
+        s.advance(T + 3000);
+        assert!(!s.runtime.cycle_unfinished());
+        let next = json!({"code":"ETF.SH","direction":"申购","units":1,"quotes":{"etf":{"mode":"latest"},"stock":{"mode":"latest"}}});
+        assert!(
+            s.prepare_cycle("test", "2025-11-13", T + 3000, &next)
+                .is_ok()
+        );
+        s.advance(T + 2000);
+        assert!(s.runtime.cycle_unfinished());
+        let id = s.runtime.cycles[0].spec.id;
+        s.append(Action::StopCycle(id));
+        assert!(s.runtime.cycle_unfinished());
+        assert!(
+            s.prepare_cycle("test", "2025-11-13", T + 2000, &next)
+                .is_err()
+        );
+    }
+    #[test]
+    fn api_cannot_bypass_cycle_lock_with_other_symbol_or_manual_steps() {
+        let mut s = session();
+        start(&mut s, true);
+        let key = "cycle-lock/cycle-lock/2025-11-13".to_string();
+        SESSIONS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .insert(key, Arc::new(Mutex::new(s)));
+        for action in ["start_cycle", "submit", "convert"] {
+            let body = json!({"session":"cycle-lock","date":"2025-11-13","time":T,"request_id":action,"action":action,"code":"OTHER.SH","direction":"申购"});
+            assert!(
+                handle("cycle-lock", body)
+                    .err()
+                    .unwrap()
+                    .contains("尚未完成")
+            );
+        }
     }
     #[test]
     fn no_second_start_and_invalid_conversion_does_not_buy() {
