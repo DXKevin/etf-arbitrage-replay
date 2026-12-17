@@ -107,3 +107,13 @@
 .real-trade .direction .discount-direction.chosen { background: #087a54; border-color: #087a54; color: white; }
 
 .execution-conversion-status { margin-top: 6px; font-size: 11px; overflow-wrap: anywhere; }
+
+/* Keep the instrument header stable while quote and quota data arrive. */
+.real-trade .instrument { display: grid; grid-template-columns: minmax(0,1fr) 224px; align-items: start; gap: 8px; }
+.real-trade .instrument > div:first-child { min-width: 0; }
+.real-trade .instrument-name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.real-trade .instrument-actions { width: 224px; margin-left: 0; }
+.real-trade .quota-limits { grid-template-columns: 48px 108px 56px; }
+.real-trade .quota-limit strong { text-align: right; }
+.real-trade .quota-limit small { white-space: nowrap; }
+.real-trade .volume-reference { min-height: 40px; }

@@ -31,7 +31,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
     {feesOpen && <FeeSettings config={fees} valuation={valuation?.fee_config === fees ? valuation : undefined} direction={direction} onClose={() => setFeesOpen(false)} onSave={value => { localStorage.setItem(FEE_STORAGE, value); setFees(value); }}/>}
     {detailsOpen && <EtfDetailsDialog code={code} date={date} onClose={() => setDetailsOpen(false)}/>}
     <section className="panel trade real-trade">
-      <div className="instrument"><div><span className="eyebrow">当前交易标的</span><h2>{name} <small>{code}</small></h2></div>
+      <div className="instrument"><div><span className="eyebrow">当前交易标的</span><h2><span className="instrument-name" title={name}>{name}</span><small>{code}</small></h2></div>
         <div className="instrument-actions"><button className="detail-link" onClick={() => setDetailsOpen(true)}>ETF 详情</button>
       <section className="volume-reference" aria-label="成交量参考预警（估算）">
         <div className="quota-limits">{[reference?.creation, reference?.redemption].map((r, i) =>
