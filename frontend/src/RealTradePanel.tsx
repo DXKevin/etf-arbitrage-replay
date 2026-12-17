@@ -14,7 +14,7 @@ export default function RealTradePanel({ code, date, name, pcf, current }: {
   return <>
     <section className="panel trade real-trade">
       <div className="instrument"><div><span className="eyebrow">当前交易标的</span><h2>{name} <small>{code}</small></h2></div>
-        <a className="detail-link" href={'/etf/' + encodeURIComponent(code) + '?date=' + date} target="_blank" rel="noopener noreferrer">ETF 详情 ↗</a>
+        <a className="detail-link" href={'/?view=etf&code=' + encodeURIComponent(code) + '&date=' + date} target="_blank" rel="noopener noreferrer">ETF 详情 ↗</a>
       </div>
       <div className="direction"><button className={direction === '申购' ? 'chosen' : ''} onClick={() => setDirection('申购')}>溢价申购套利</button><button className={direction === '赎回' ? 'chosen blue' : ''} onClick={() => setDirection('赎回')}>折价赎回套利</button></div>
       <div className="configuration"><div><label>最小申赎单位</label><b>{show(unit)} <small>份</small></b></div><div><label>本次 ETF 数量</label><b>{show(quantity)} <small>份</small></b></div><div><label htmlFor="real-units">申赎单位数</label><input id="real-units" type="number" min="1" step="1" value={units} onChange={e => setUnits(Math.max(1, Math.floor(+e.target.value) || 1))}/></div></div>
