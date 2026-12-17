@@ -1,0 +1,35 @@
+import { useState } from 'react';
+import { show, type Row } from './real-data';
+
+export default function RealTradePanel({ code, date, name, pcf, current }: {
+  code: string; date: string; name: string; pcf?: Row; current?: Row;
+}) {
+  const [direction, setDirection] = useState('申购');
+  const [units, setUnits] = useState(1);
+  const [tab, setTab] = useState('套利周期');
+  const unit = typeof pcf?.creation_redemption_unit === 'number' ? pcf.creation_redemption_unit : null;
+  const quantity = unit === null ? null : unit * units;
+  const cash = typeof pcf?.estimated_cash_component === 'number' ? pcf.estimated_cash_component * units : null;
+  const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回股票', '卖出股票篮子'];
+  return <>
+    <section className="panel trade real-trade">
+      <div className="instrument"><div><span className="eyebrow">当前交易标的</span><h2>{name} <small>{code}</small></h2></div>
+        <a className="detail-link" href={'/etf/' + encodeURIComponent(code) + '?date=' + date} target="_blank" rel="noopener noreferrer">ETF 详情 ↗</a>
+      </div>
+      <div className="direction"><button className={direction === '申购' ? 'chosen' : ''} onClick={() => setDirection('申购')}>溢价申购套利</button><button className={direction === '赎回' ? 'chosen blue' : ''} onClick={() => setDirection('赎回')}>折价赎回套利</button></div>
+      <div className="configuration"><div><label>最小申赎单位</label><b>{show(unit)} <small>份</small></b></div><div><label>本次 ETF 数量</label><b>{show(quantity)} <small>份</small></b></div><div><label htmlFor="real-units">申赎单位数</label><input id="real-units" type="number" min="1" step="1" value={units} onChange={e => setUnits(Math.max(1, Math.floor(+e.target.value) || 1))}/></div></div>
+      <div className="estimate"><div><span>预计净收益</span><strong>待计算</strong><span>等待成分股行情与申赎估值</span></div>
+        <dl><div><dt>ETF 买一 / 卖一</dt><dd>{show(current?.bid_price_1)} / {show(current?.offer_price_1)}</dd></div>
+          <div><dt>{direction === '申购' ? '股票篮子买入成本' : '股票篮子卖出收入'}</dt><dd>待计算</dd></div>
+          <div><dt>预估现金差额 × 单位数</dt><dd>{show(cash)} 元</dd></div>
+          <div><dt>全周期交易费用</dt><dd>待配置</dd></div>
+          <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>
+      </div>
+      <div className="execution-heading"><h3>人工执行</h3><span>真实回放执行待接入</span></div>
+      <div className="steps">{steps.map((step, i) => <button key={step} disabled title="真实数据执行模型尚未接入"><span>0{i + 1}</span>{step}</button>)}</div>
+      <div className="execution-actions"><button className="primary" disabled>启动整轮套利</button><button disabled>暂停后续步骤</button></div>
+      <p className="model-note">{pcf ? '已读取 PCF。' : '当前日期缺少 PCF。'}行情和资料已接入；成本、费用与执行模型尚未就绪，当前不能提交真实数据回放委托。</p>
+    </section>
+    <section className="panel records"><div className="records-header"><div className="tabs">{['套利周期', '委托与成交', '剩余持仓', '事件日志'].map(t => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}</div></div><div className="empty"><b>{tab === '套利周期' ? '暂无套利周期' : tab === '委托与成交' ? '暂无委托与成交' : tab === '剩余持仓' ? '暂无持仓' : '暂无执行事件'}</b><span>当前标的 {code} · {date}</span></div></section>
+  </>;
+}

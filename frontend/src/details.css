@@ -1,0 +1,34 @@
+.detail-link { color: #087a54; border: 1px solid #bbd6c8; padding: 5px 8px; border-radius: 3px; font-size: 11px; text-decoration: none; white-space: nowrap; }
+.detail-link:hover { background: #e6f3ed; }
+.real-app .detail-area { display: grid; grid-template-columns: minmax(0,1fr) 280px; gap: 8px; align-content: start; }
+.real-trade { grid-column: 1; grid-row: 1; min-width: 0; }
+.real-trade .instrument { align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.real-trade .instrument h2 { overflow-wrap: anywhere; line-height: 1.5; }
+.real-trade .estimate dd { text-align: right; overflow-wrap: anywhere; }
+.real-app .detail-area > .records { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+.real-app .real-depth { grid-column: 2; grid-row: 1; min-width: 0; }
+.real-depth .panel-heading { flex-wrap: wrap; gap: 8px; }
+.real-depth .real-book { table-layout: fixed; font-size: 10px; }
+.real-depth .real-book td,.real-depth .real-book th { padding: 5px 2px; overflow: hidden; text-overflow: ellipsis; }
+.real-depth .real-book th:nth-child(1),.real-depth .real-book th:nth-child(4) { width: 30px; }
+.real-depth .real-book th:nth-child(3),.real-depth .real-book th:nth-child(6) { width: 62px; }
+.real-depth .real-book-meta { line-height: 1.8; }
+.real-depth .depth-controls { gap: 5px; }
+.etf-details { padding: 18px 24px; max-width: 1700px; margin: 0 auto; }
+.etf-details header { gap: 12px; }
+.etf-details h1 { margin: 8px 0; }
+.etf-details .pcf-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.etf-details .real-basket .table-scroll { max-height: calc(100dvh - 340px); min-height: 240px; }
+.etf-details .table-scroll pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.etf-details .records-header > span { display: block; }
+@media(max-width:1250px) {
+  .real-app .detail-area { grid-template-columns: 1fr; }
+  .real-app .real-depth { grid-column: 1; grid-row: 2; }
+  .real-app .detail-area > .records { grid-row: 3; }
+  .real-depth .real-book { table-layout: auto; font-size: 11px; }
+}
+@media(max-width:600px) {
+  .etf-details { padding: 12px; }
+  .etf-details header { flex-wrap: wrap; }
+  .etf-details .pcf-fields { grid-template-columns: 1fr; }
+}
