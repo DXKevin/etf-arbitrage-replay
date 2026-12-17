@@ -4,6 +4,7 @@ import { show, type Row } from './real-data';
 const ROW_HEIGHT = 28;
 const HEADER_HEIGHT = 28;
 const BUFFER = 6;
+const DEFAULT_WIDTHS = [100, 128, 90, 100, 120, 140, 150, 175, 150, 175];
 const columns = [
   ['ts_code', '代码'], ['csname', '名称'],
   ['calculated_iopv', 'IOPV'], ['adjusted_iopv', '修正 IOPV'],
@@ -20,12 +21,28 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
   const viewport = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [widths, setWidths] = useState(DEFAULT_WIDTHS);
+  const drag = useRef<{ index: number; x: number; widths: number[] } | null>(null);
+  const pendingFrame = useRef<number | null>(null);
+  const nextWidths = useRef(widths);
+  const totalWidth = widths.reduce((sum, width) => sum + width, 0);
+  const displayedWidths = widths.map((width, index) => index === widths.length - 1 ? width + Math.max(0, viewportWidth - totalWidth) : width);
+  function scheduleWidths(next: number[]) {
+    nextWidths.current = next;
+    if (pendingFrame.current !== null) return;
+    pendingFrame.current = requestAnimationFrame(() => {
+      pendingFrame.current = null;
+      setWidths(nextWidths.current);
+    });
+  }
   useLayoutEffect(() => {
     const element = viewport.current!;
-    const observer = new ResizeObserver(() => setHeight(element.clientHeight));
+    const observer = new ResizeObserver(() => { setHeight(element.clientHeight); setViewportWidth(element.clientWidth); });
     observer.observe(element);
     setHeight(element.clientHeight);
-    return () => observer.disconnect();
+    setViewportWidth(element.clientWidth);
+    return () => { observer.disconnect(); if (pendingFrame.current !== null) cancelAnimationFrame(pendingFrame.current); };
   }, []);
   useLayoutEffect(() => {
     viewport.current!.scrollTop = 0;
@@ -34,10 +51,36 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
   const start = Math.min(rows.length, Math.max(0, Math.floor(Math.max(0, scrollTop - HEADER_HEIGHT) / ROW_HEIGHT) - BUFFER));
   const end = Math.min(rows.length, start + Math.ceil(height / ROW_HEIGHT) + BUFFER * 2 + 1);
   return <div ref={viewport} className="market-scroll" onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
-    <table className="market-table virtual-etf-table" aria-rowcount={rows.length + 1}>
-      <thead><tr aria-rowindex={1}>{columns.map(([key, label]) => <th key={key}
+    <table className="market-table virtual-etf-table" aria-rowcount={rows.length + 1} style={{ width: Math.max(totalWidth, viewportWidth) }}>
+      <colgroup>{displayedWidths.map((width, i) => <col key={columns[i][0]} style={{ width }}/>)}</colgroup>
+      <thead><tr aria-rowindex={1}>{columns.map(([key, label], index) => <th key={key}
         aria-sort={sort === key ? descending ? 'descending' : 'ascending' : 'none'}>
-        <button onClick={() => onSort(key)}>{label}{sort === key ? descending ? ' ↓' : ' ↑' : ''}</button>
+        <button className="column-sort" title={label} onClick={() => onSort(key)}>{label}{sort === key ? descending ? ' ↓' : ' ↑' : ''}</button>
+        <span className="column-resizer" role="separator" aria-label={'调整' + label + '列宽'}
+          aria-orientation="vertical" aria-valuenow={Math.round(displayedWidths[index])} aria-valuemin={60} tabIndex={0}
+          title="拖动调整列宽，双击恢复默认"
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault(); event.stopPropagation();
+            drag.current = { index, x: event.clientX, widths: [...displayedWidths] };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={event => {
+            if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            const next = [...drag.current.widths];
+            next[index] = Math.max(60, next[index] + event.clientX - drag.current.x);
+            scheduleWidths(next);
+          }}
+          onPointerUp={event => { drag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}
+          onLostPointerCapture={() => { drag.current = null; }}
+          onDoubleClick={() => { const next = [...widths]; next[index] = DEFAULT_WIDTHS[index]; scheduleWidths(next); }}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const next = [...displayedWidths];
+            next[index] = Math.max(60, next[index] + (event.key === 'ArrowRight' ? 10 : -10));
+            scheduleWidths(next);
+          }}/>
       </th>)}</tr></thead>
       <tbody>
         {start > 0 && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={columns.length} style={{ height: start * ROW_HEIGHT }}/></tr>}

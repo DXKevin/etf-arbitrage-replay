@@ -22,13 +22,17 @@
 .real-app .detail-container { min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; }
 .real-app .detail-container > .detail-area { height: 100%; }
 .real-app .market-scroll { overflow-x: auto; overflow-y: auto; scrollbar-width: auto; scrollbar-color: #9caea3 #edf1ee; }
-.real-app .market-table { min-width: 1540px; width: 100%; table-layout: fixed; }
+.real-app .market-table { min-width: 0; width: 100%; table-layout: fixed; }
 .real-app .market-table td { overflow: hidden; text-overflow: ellipsis; }
-.real-app .market-table th:nth-child(2) { width: 190px; }
-.real-app .market-table th:first-child { width: 100px; text-align: left; }
+.real-app .market-table th:first-child { text-align: left; }
 .real-app .market-table tr[data-etf-row] > td:first-child { text-align: left; }
 .real-app .market-table th:nth-child(2) { text-align: left; }
 .real-app .virtual-etf-table th { height: 28px; }
+.real-app .virtual-etf-table th { position: relative; border-right: 1px solid #cbd6ce; padding-right: 9px; }
+.real-app .virtual-etf-table th .column-sort { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: inherit; white-space: nowrap; }
+.column-resizer { position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; touch-action: none; user-select: none; }
+.column-resizer:hover,.column-resizer:focus-visible { background: #087a5460; outline: none; }
+.real-app .virtual-etf-table .fund-name { min-width: 0; max-width: none; white-space: nowrap; }
 .real-app .virtual-etf-table tr[data-etf-row] > td { height: 28px; line-height: 26px; padding-top: 0; padding-bottom: 0; }
 .real-app .virtual-etf-table tr.virtual-spacer > td { padding: 0; border: 0; line-height: 0; }
 .real-app .virtual-etf-table tr.virtual-spacer { background: transparent; pointer-events: none; }
