@@ -1,0 +1,8 @@
+.account-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.account-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; font-size: 11px; border-bottom: 1px solid #dce2de; }
+.account-heading span { color: #526259; }
+.account-cash { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); flex: none; padding: 10px; gap: 12px; border-bottom: 1px solid #dce2de; }
+.account-cash > div { display: block; margin: 0; min-width: 0; }
+.account-cash dd { margin-top: 5px; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.account-panel .execution-scroll th:not(:first-child),.account-panel .execution-scroll td:not(:first-child) { text-align: right; }
+.account-panel .account-empty { text-align: center; padding: 18px; color: #526259; }

@@ -117,3 +117,6 @@
 .real-trade .quota-limit strong { text-align: right; }
 .real-trade .quota-limit small { white-space: nowrap; }
 .real-trade .volume-reference { min-height: 40px; }
+
+.execution-records .records-header .tabs { min-width: 0; overflow-x: auto; flex-shrink: 1; }
+.execution-records .records-header .tabs button { flex-shrink: 0; }
