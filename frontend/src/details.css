@@ -1,5 +1,14 @@
 .detail-link { color: #087a54; border: 1px solid #bbd6c8; padding: 5px 8px; border-radius: 3px; font-size: 11px; text-decoration: none; white-space: nowrap; }
 .detail-link:hover { background: #e6f3ed; }
+.etf-dialog { width: min(940px, calc(100vw - 32px)); max-width: none; max-height: 82dvh; margin: auto; padding: 0; border: 1px solid #b9c9bf; border-radius: 6px; background: #f3f5f2; color: #17211d; box-shadow: 0 16px 60px #10241c40; overflow: hidden; }
+.etf-dialog[open] { display: flex; flex-direction: column; }
+.etf-dialog::backdrop { background: #10241c45; }
+.etf-dialog-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: white; border-bottom: 1px solid #dce2de; flex: none; }
+.etf-dialog-bar button { padding: 4px 9px; font-size: 12px; }
+.etf-dialog-content { overflow: auto; min-height: 0; }
+.etf-dialog .etf-details { padding: 12px; }
+.etf-dialog .etf-details .pcf-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.etf-dialog .etf-details .real-basket .table-scroll { max-height: 280px; min-height: 160px; }
 .real-app .detail-area { display: grid; grid-template-columns: minmax(0,1fr) 280px; gap: 8px; align-content: start; }
 .real-trade { grid-column: 1; grid-row: 1; min-width: 0; }
 .real-trade .instrument { align-items: flex-start; gap: 8px; flex-wrap: wrap; }

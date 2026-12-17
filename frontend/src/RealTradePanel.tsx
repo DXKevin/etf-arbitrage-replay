@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { show, type Row } from './real-data';
+import EtfDetailsDialog from './EtfDetailsDialog';
 
 export default function RealTradePanel({ code, date, name, pcf, current }: {
   code: string; date: string; name: string; pcf?: Row; current?: Row;
@@ -7,14 +8,16 @@ export default function RealTradePanel({ code, date, name, pcf, current }: {
   const [direction, setDirection] = useState('申购');
   const [units, setUnits] = useState(1);
   const [tab, setTab] = useState('套利周期');
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const unit = typeof pcf?.creation_redemption_unit === 'number' ? pcf.creation_redemption_unit : null;
   const quantity = unit === null ? null : unit * units;
   const cash = typeof pcf?.estimated_cash_component === 'number' ? pcf.estimated_cash_component * units : null;
   const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回股票', '卖出股票篮子'];
   return <>
+    {detailsOpen && <EtfDetailsDialog code={code} date={date} onClose={() => setDetailsOpen(false)}/>}
     <section className="panel trade real-trade">
       <div className="instrument"><div><span className="eyebrow">当前交易标的</span><h2>{name} <small>{code}</small></h2></div>
-        <a className="detail-link" href={'/?view=etf&code=' + encodeURIComponent(code) + '&date=' + date} target="_blank" rel="noopener noreferrer">ETF 详情 ↗</a>
+        <button className="detail-link" onClick={() => setDetailsOpen(true)}>ETF 详情</button>
       </div>
       <div className="direction"><button className={direction === '申购' ? 'chosen' : ''} onClick={() => setDirection('申购')}>溢价申购套利</button><button className={direction === '赎回' ? 'chosen blue' : ''} onClick={() => setDirection('赎回')}>折价赎回套利</button></div>
       <div className="configuration"><div><label>最小申赎单位</label><b>{show(unit)} <small>份</small></b></div><div><label>本次 ETF 数量</label><b>{show(quantity)} <small>份</small></b></div><div><label htmlFor="real-units">申赎单位数</label><input id="real-units" type="number" min="1" step="1" value={units} onChange={e => setUnits(Math.max(1, Math.floor(+e.target.value) || 1))}/></div></div>

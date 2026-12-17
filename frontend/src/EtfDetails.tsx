@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { dataset, read, show, type Row } from './real-data';
 
-export default function EtfDetails({ code, date }: { code: string; date: string }) {
+export default function EtfDetails({ code, date, embedded = false }: { code: string; date: string; embedded?: boolean }) {
   const [basic, setBasic] = useState<Row[]>([]), [pcfs, setPcfs] = useState<Row[]>([]), [basket, setBasket] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true), [errors, setErrors] = useState<string[]>([]);
   const [tab, setTab] = useState('申赎篮子');
@@ -23,7 +23,7 @@ export default function EtfDetails({ code, date }: { code: string; date: string 
     return () => controller.abort();
   }, [code, date]);
   const pcf = [...pcfs].sort((a, b) => String(b.trade_date).localeCompare(String(a.trade_date)))[0];
-  return <div className="etf-details"><header><div><span className="eyebrow">ETF 详情 · 真实数据</span><h1>{show(basic[0]?.csname ?? pcf?.etf_name ?? code)} <small>{code}</small></h1></div><a className="detail-link" href={'/?etf=' + encodeURIComponent(code) + '&date=' + date}>打开交易工作台</a></header>
+  return <div className="etf-details"><header><div><span className="eyebrow">ETF 详情 · 真实数据</span><h1>{show(basic[0]?.csname ?? pcf?.etf_name ?? code)} <small>{code}</small></h1></div>{!embedded && <a className="detail-link" href={'/?etf=' + encodeURIComponent(code) + '&date=' + date}>打开交易工作台</a>}</header>
     <section className="clockbar"><b>资料日期：{date}</b><span>{loading ? '加载中…' : 'PCF ' + pcfs.length + ' 条 · 篮子 ' + basket.length + ' 条'}</span><span className="real-data-note">PCF 按披露日期、篮子按交易日期读取；基础信息为当前快照</span></section>
     {errors.map(e => <div className="data-error" role="alert" key={e}>{e}</div>)}
     <section className="panel"><div className="panel-heading"><h2>申赎清单</h2><span>{code}</span></div><dl className="pcf-fields">{[['披露日期','ann_date'],['PCF 交易日期','trade_date'],['最小申赎单位','creation_redemption_unit'],['申赎允许情况','creation_redemption'],['份额净值','nav'],['预估现金差额','estimated_cash_component'],['前日现金差额（原文）','pre_cash_component'],['单位净值（原文）','navpercu'],['现金替代上限 %','max_cash_ratio'],['申购上限','creation_limit'],['赎回上限','redemption_limit']].map(([label,key]) => <div key={key}><dt>{label}</dt><dd>{show(pcf?.[key])}</dd></div>)}</dl>{!loading && !pcf && <p className="model-note">该披露日期没有此 ETF 的 PCF 记录。</p>}</section>
