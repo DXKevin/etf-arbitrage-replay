@@ -270,9 +270,40 @@ struct Fund {
     cash: Option<f64>,
     basket: Vec<Value>,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Quote {
+    bid: Option<f64>,
+    ask: Option<f64>,
+}
+#[derive(Default)]
+struct Quotes(Vec<(u32, u64, Quote)>);
+impl Quotes {
+    fn at(&self, clock: u32) -> Option<Quote> {
+        let index = self.0.partition_point(|(time, _, _)| *time <= clock);
+        index.checked_sub(1).map(|i| self.0[i].2)
+    }
+}
+
+fn profits(
+    iopv: Option<f64>,
+    units: Option<f64>,
+    quote: Option<Quote>,
+) -> (Option<f64>, Option<f64>) {
+    let basis = iopv.zip(units);
+    (
+        basis
+            .zip(quote.and_then(|q| q.bid))
+            .map(|((value, units), bid)| (bid - value) * units),
+        basis
+            .zip(quote.and_then(|q| q.ask))
+            .map(|((value, units), ask)| (value - ask) * units),
+    )
+}
+
 struct Day {
     funds: Vec<Fund>,
     prices: HashMap<String, Prices>,
+    quotes: HashMap<String, Quotes>,
     suspended: HashSet<String>,
     errors: Vec<String>,
 }
@@ -444,9 +475,57 @@ impl Day {
                 }
             }
         }
+        let mut quotes: HashMap<String, Quotes> = funds
+            .iter()
+            .map(|f| (f.code.clone(), Quotes::default()))
+            .collect();
+        for market in ["sh", "sz"] {
+            let result = visit(
+                &client,
+                &format!("zhongtai.cn.etf.l2_depth.{market}"),
+                date,
+                &[
+                    "symbol",
+                    "snapshot_time",
+                    "send_time",
+                    "bid_price_1",
+                    "offer_price_1",
+                    "source_row_no",
+                    "base_source_row_no",
+                ],
+                |r| {
+                    let code = format!("{}.{}", text(&r, "symbol"), market.to_uppercase());
+                    if let (Some(series), Some(time)) = (quotes.get_mut(&code), millis(&r)) {
+                        series.0.push((
+                            time,
+                            number(&r, "source_row_no")
+                                .or_else(|| number(&r, "base_source_row_no"))
+                                .unwrap_or(0.) as u64,
+                            Quote {
+                                bid: number(&r, "bid_price_1").filter(|v| *v > 0.),
+                                ask: number(&r, "offer_price_1").filter(|v| *v > 0.),
+                            },
+                        ));
+                    }
+                },
+            );
+            if let Err(e) = result {
+                errors.push(e);
+                // Do not expose a partially read day's quotes as complete history.
+                for (code, series) in &mut quotes {
+                    if code.ends_with(&market.to_uppercase()) {
+                        series.0.clear();
+                    }
+                }
+            }
+        }
+        for series in quotes.values_mut() {
+            series.0.sort_by_key(|r| (r.0, r.1));
+        }
         Ok(Self {
             funds,
             prices,
+            quotes,
             suspended,
             errors,
         })
@@ -469,7 +548,19 @@ impl Day {
                 }
             }
             let iopv = if missing.is_empty() && !f.basket.is_empty() { f.units.zip(f.cash).map(|(u,c)| (value+c)/u) } else { None };
-            json!({"ts_code":f.code,"calculated_iopv":iopv,"premarket_cash_component":f.cash,"basket_value":if iopv.is_some(){Some(value)}else{None},"missing":missing,"status":if f.basket.is_empty(){"缺少当日篮子"}else if f.units.is_none()||f.cash.is_none(){"缺少申赎单位或现金差额"}else if iopv.is_none(){"缺少成分估值"}else{"ok"}})
+            // For now, the estimated cash component is the published premarket value.
+            let estimated_cash = f.cash;
+            let adjusted_iopv = if missing.is_empty() && !f.basket.is_empty() { f.units.zip(estimated_cash).map(|(u,c)| (value+c)/u) } else { None };
+            let quote = self.quotes.get(&f.code).and_then(|q| q.at(clock));
+            let (premium, discount) = profits(iopv, f.units, quote);
+            let (adjusted_premium, adjusted_discount) = profits(adjusted_iopv, f.units, quote);
+            json!({"ts_code":f.code,"calculated_iopv":iopv,"adjusted_iopv":adjusted_iopv,
+                "calculated_cash_component":estimated_cash,"premarket_cash_component":f.cash,
+                "premium_expected_profit":premium,"discount_expected_profit":discount,
+                "adjusted_premium_expected_profit":adjusted_premium,"adjusted_discount_expected_profit":adjusted_discount,
+                "bid_price_1":quote.and_then(|q|q.bid),"offer_price_1":quote.and_then(|q|q.ask),
+                "creation_redemption_unit":f.units,
+                "basket_value":if iopv.is_some(){Some(value)}else{None},"missing":missing,"status":if f.basket.is_empty(){"缺少当日篮子"}else if f.units.is_none()||f.cash.is_none(){"缺少申赎单位或现金差额"}else if iopv.is_none(){"缺少成分估值"}else{"ok"}})
         }).collect();
         json!({"date":date,"time":clock,"rows":rows,"errors":self.errors})
     }
@@ -584,6 +675,31 @@ mod tests {
         assert_eq!(absent.at(1000, true), Some(10.));
     }
     #[test]
+    fn quotes_seek_both_directions_and_keep_missing_sides_missing() {
+        let first = Quote {
+            bid: Some(3.),
+            ask: Some(3.1),
+        };
+        let last = Quote {
+            bid: None,
+            ask: Some(3.2),
+        };
+        let quotes = Quotes(vec![(1000, 1, first), (2000, 2, first), (2000, 3, last)]);
+        assert_eq!(quotes.at(999), None);
+        assert_eq!(quotes.at(1000), Some(first));
+        assert_eq!(quotes.at(2000), Some(last));
+        assert_eq!(quotes.at(1500), Some(first));
+        let (premium, discount) = profits(Some(2.9), Some(100.), quotes.at(2000));
+        assert_eq!(premium, None);
+        assert!((discount.unwrap() + 30.).abs() < 1e-10);
+        assert_eq!(profits(None, Some(100.), Some(first)), (None, None));
+        assert_eq!(profits(Some(2.9), None, Some(first)), (None, None));
+        assert_eq!(profits(Some(2.9), Some(100.), None), (None, None));
+        let (premium, discount) = profits(Some(3.2), Some(100.), Some(first));
+        assert!((premium.unwrap() + 20.).abs() < 1e-10);
+        assert!((discount.unwrap() - 10.).abs() < 1e-10);
+    }
+    #[test]
     fn formula_and_missing_component() {
         let mut day = Day {
             funds: vec![Fund {
@@ -604,14 +720,53 @@ mod tests {
                 },
             )]),
             suspended: HashSet::new(),
+            quotes: HashMap::from([(
+                "test".into(),
+                Quotes(vec![(
+                    0,
+                    0,
+                    Quote {
+                        bid: Some(3.),
+                        ask: Some(3.1),
+                    },
+                )]),
+            )]),
             errors: vec![],
         };
         assert_eq!(
             day.calculate("2025-11-13", 0)["rows"][0]["calculated_iopv"],
             2.9
         );
+        let result = day.calculate("2025-11-13", 0);
+        let row = &result["rows"][0];
+        assert_eq!(row["calculated_cash_component"], -10.);
+        assert_eq!(
+            row["premarket_cash_component"],
+            row["calculated_cash_component"]
+        );
+        assert_eq!(row["adjusted_iopv"], row["calculated_iopv"]);
+        assert!((row["premium_expected_profit"].as_f64().unwrap() - 10.).abs() < 1e-10);
+        assert!((row["discount_expected_profit"].as_f64().unwrap() + 20.).abs() < 1e-10);
+        assert_eq!(
+            row["premium_expected_profit"],
+            row["adjusted_premium_expected_profit"]
+        );
+        assert_eq!(
+            row["discount_expected_profit"],
+            row["adjusted_discount_expected_profit"]
+        );
         day.prices.clear();
-        assert!(day.calculate("2025-11-13", 0)["rows"][0]["calculated_iopv"].is_null());
+        let result = day.calculate("2025-11-13", 0);
+        for field in [
+            "calculated_iopv",
+            "adjusted_iopv",
+            "premium_expected_profit",
+            "discount_expected_profit",
+            "adjusted_premium_expected_profit",
+            "adjusted_discount_expected_profit",
+        ] {
+            assert!(result["rows"][0][field].is_null(), "{field}");
+        }
     }
     #[test]
     fn exchange_local_timestamps() {

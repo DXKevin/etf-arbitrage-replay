@@ -42,5 +42,5 @@ export function useIopv(date: string, clock: number, reload: number) {
 }
 
 function isMissingMarketData(message: string): boolean {
-  return message.startsWith('zhongtai.cn.stock.l2_depth.') && /尚无已发布数据|文件缺失|文件不存在|No such file or directory/.test(message);
+  return /^zhongtai\.cn\.(stock|etf)\.l2_depth\./.test(message) && /尚无已发布数据|文件缺失|文件不存在|No such file or directory/.test(message);
 }
