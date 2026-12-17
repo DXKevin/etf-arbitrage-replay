@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { clockText } from './replay-clock';
 import { show } from './real-data';
 import './intraday.css';
+import { tradingClock, tradingElapsed } from './trading-clock';
 type Point = { time: number; price: number | null; iopv: number | null };
 type Series = { code: string; date: string; points: Point[]; axis: { price: number; percent: number | null }[] };
 export type ChartProps = { code: string; date: string; clock: number; reload: number; onSeek: (time: number) => void; onPause: () => void };
 const minute = (t: number) => t <= 41400000 ? (t - 34200000) / 60000 : 120 + (t - 46800000) / 60000;
 export default function IntradayChart({ code, date, clock, reload, onSeek, onPause }: ChartProps) {
   const [scrub, setScrub] = useState<number | null>(null);
-  const scrubTime = (value: number) => value < 7200 ? 34200000 + value * 1000 : 46800000 + (value - 7200) * 1000;
-  const progress = clock <= 41400000 ? (clock - 34200000) / 1000 : clock < 46800000 ? 7200 : 7200 + (clock - 46800000) / 1000;
+  const scrubTime = (value: number) => tradingClock(value * 1000);
+  const progress = tradingElapsed(clock) / 1000;
   const commitSeek = (value: string) => { onSeek(scrubTime(Number(value))); setScrub(null); };
   const latest = useRef(clock); latest.current = clock;
   const host = useRef<HTMLDivElement>(null);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { tradingTime, advanceTradingClock } from './trading-clock';
 import VirtualEtfTable from './VirtualEtfTable';
 import { useIopv } from './useIopv';
 import { useWatchlist } from './useWatchlist';
@@ -17,7 +18,7 @@ export default function RealApp() {
   const [clock, setClock] = useState(34200000), [playing, setPlaying] = useState(false), [speed, setSpeed] = useState(1);
   const [reload, setReload] = useState(0);
   const [compact, setCompact] = useState(() => localStorage.getItem('replay-controls-compact') === '1');
-  const seek = useCallback((time: number) => { setPlaying(false); setClock(time); }, []);
+  const seek = useCallback((time: number) => { setPlaying(false); setClock(tradingTime(time)); }, []);
   const pause = useCallback(() => setPlaying(false), []);
   const execution = useExecution(date, clock);
   const { codes: favorites, onlyFavorites, toggleFavorite, setOnlyFavorites } = useWatchlist();
@@ -60,7 +61,7 @@ export default function RealApp() {
       const now = performance.now();
       const elapsed = now - previous;
       previous = now;
-      setClock(t => Math.min(54000000, t + elapsed * speed));
+      setClock(t => advanceTradingClock(t, elapsed * speed));
     }, 100);
     return () => clearInterval(timer);
   }, [playing, speed]);
@@ -99,7 +100,7 @@ export default function RealApp() {
   }, [sort]);
   return <div className="shell real-app">
     <main>
-      <section className={"clockbar replay-controls" + (compact ? " compact" : "")}><button aria-expanded={!compact} onClick={() => setCompact(v => { localStorage.setItem("replay-controls-compact", v ? "0" : "1"); return !v; })}>{compact ? "展开配置" : "收起配置"}</button>{compact && <span className="compact-clock">{date} · {clockText(clock)} · {speed}×</span>}<label className="replay-setting">回放日期 <input aria-label="数据日期" type="date" value={date} onChange={e => { setDate(e.target.value); setPlaying(false); setClock(34200000); }}/></label><label className="replay-setting">回放时钟 <input aria-label="回放时钟" type="time" step="1" value={clockText(clock)} onChange={e => { if (!e.target.value) return; const [h,m,s=0] = e.target.value.split(':').map(Number); setPlaying(false); setClock((h*3600+m*60+s)*1000); }}/></label><button className="primary" onClick={() => setPlaying(!playing)} disabled={clock >= 54000000}>{playing ? '暂停回放' : '播放回放'}</button><button className="replay-setting" onClick={() => { setPlaying(false); setClock(t => Math.min(54000000,t+1000)); }}>前进 1 秒</button><select className="replay-setting" aria-label="回放速度" value={speed} onChange={e=>setSpeed(+e.target.value)}>{[1,5,10,30,60].map(n=><option key={n} value={n}>{n}×</option>)}</select><button className="replay-setting" onClick={() => { setPlaying(false); setClock(34200000); }}>重置时钟</button><button className="replay-setting" onClick={() => setReload(v=>v+1)} disabled={loading}>刷新数据</button><span className={"replay-load-status" + (loading || marketLoading || depthStatus === "加载中" ? " pending" : "")} role="status">{loading ? "正在加载 PCF" : marketLoading ? "正在加载 L2 行情 / IOPV" : depthStatus === "加载中" ? "正在加载 ETF L2 盘口" : iopvError || errors.length ? "行情加载未完成" : "行情加载完成"}</span></section>
+      <section className={"clockbar replay-controls" + (compact ? " compact" : "")}><button aria-expanded={!compact} onClick={() => setCompact(v => { localStorage.setItem("replay-controls-compact", v ? "0" : "1"); return !v; })}>{compact ? "展开配置" : "收起配置"}</button>{compact && <span className="compact-clock">{date} · {clockText(clock)} · {speed}×</span>}<label className="replay-setting">回放日期 <input aria-label="数据日期" type="date" value={date} onChange={e => { setDate(e.target.value); setPlaying(false); setClock(34200000); }}/></label><label className="replay-setting">回放时钟 <input aria-label="回放时钟" type="time" min="09:30:00" max="15:00:00" step="1" value={clockText(clock)} onChange={e => { if (!e.target.value) return; const [h,m,s=0] = e.target.value.split(':').map(Number); setPlaying(false); setClock(tradingTime((h*3600+m*60+s)*1000)); }}/></label><button className="primary" onClick={() => setPlaying(!playing)} disabled={clock >= 54000000}>{playing ? '暂停回放' : '播放回放'}</button><button className="replay-setting" onClick={() => { setPlaying(false); setClock(t => advanceTradingClock(t, 1000)); }}>前进 1 秒</button><select className="replay-setting" aria-label="回放速度" value={speed} onChange={e=>setSpeed(+e.target.value)}>{[1,5,10,30,60].map(n=><option key={n} value={n}>{n}×</option>)}</select><button className="replay-setting" onClick={() => { setPlaying(false); setClock(34200000); }}>重置时钟</button><button className="replay-setting" onClick={() => setReload(v=>v+1)} disabled={loading}>刷新数据</button><span className={"replay-load-status" + (loading || marketLoading || depthStatus === "加载中" ? " pending" : "")} role="status">{loading ? "正在加载 PCF" : marketLoading ? "正在加载 L2 行情 / IOPV" : depthStatus === "加载中" ? "正在加载 ETF L2 盘口" : iopvError || errors.length ? "行情加载未完成" : "行情加载完成"}</span></section>
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
       {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}
       <div className="console-grid">
