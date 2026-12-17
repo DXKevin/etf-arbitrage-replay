@@ -1,0 +1,36 @@
+/* Quiet surfaces with clear separation between data, headings and controls. */
+.real-app {
+  --workspace-bg: #e8ede9;
+  --panel-bg: #f5f7f5;
+  --heading-bg: #e1e8e3;
+  --stripe-bg: #edf2ee;
+  --panel-border: #c4d0c7;
+  background: var(--workspace-bg);
+}
+.real-app .panel { background: var(--panel-bg); border-color: var(--panel-border); }
+.real-app .market-toolbar,
+.real-app .panel-heading,
+.real-app .records-header { background: var(--heading-bg); border-bottom-color: var(--panel-border); }
+.real-app th { background: var(--heading-bg); color: #34483d; }
+.real-app .real-book-meta,
+.real-app .execution-totals { background: var(--stripe-bg); }
+.real-app .virtual-etf-table tr[data-etf-row] { background: var(--panel-bg); }
+.real-app .virtual-etf-table tr.stripe { background: var(--stripe-bg); }
+.real-app .virtual-etf-table tr[data-etf-row]:hover { background: #dfeae2; }
+.real-app .virtual-etf-table tr.selected { background: #cee5d7; }
+.real-app .virtual-etf-table td.frozen-column { background: inherit; }
+.real-app .market-table td { border-bottom-color: #dce4dd; border-right-color: #e0e7e1; }
+.real-app .real-book td,
+.real-app .execution-scroll td { border-bottom-color: #dce4dd; }
+.real-app .stacked-book .book-midpoint { background: #d6e9dd; }
+.real-app .configuration,
+.real-app .estimate { border-color: var(--panel-border); }
+.real-app .panel-divider::after { background: #bdccc1; }
+.real-app .panel-divider:hover::after,
+.real-app .panel-divider.dragging::after { background: #087a54; }
+.real-app input:not([type=range]),
+.real-app select { background: #fbfcfa; border-color: #bdccc1; }
+.real-app .steps button,
+.real-app .detail-link { background: #eaf0eb; border-color: #bdccc1; }
+.real-app .steps button:hover,
+.real-app .detail-link:hover { background: #dcebe1; }
