@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 
-type QuoteRule = { mode: 'latest' | 'fixed' | 'book'; price: string; side: 'bid' | 'ask'; level: number };
-type QuoteSettings = { etf: QuoteRule; stock: QuoteRule };
+export type QuoteRule = { mode: 'latest' | 'fixed' | 'book'; price: string; side: 'bid' | 'ask'; level: number };
+export type QuoteSettings = { etf: QuoteRule; stock: QuoteRule };
 
-export default function ExecutionQuotes({ code, direction }: { code: string; direction: string }) {
+export default function ExecutionQuotes({ code, direction, onChange }: { code: string; direction: string; onChange: (settings: QuoteSettings) => void }) {
   const storageKey = `etf-replay-quotes:${code}:${direction}`;
   const [settings, setSettings] = useState<QuoteSettings>(() => {
     const defaults: QuoteSettings = {
@@ -14,6 +14,7 @@ export default function ExecutionQuotes({ code, direction }: { code: string; dir
     catch { return defaults; }
   });
   useEffect(() => { localStorage.setItem(storageKey, JSON.stringify(settings)); }, [settings, storageKey]);
+  useEffect(() => { onChange(settings); }, [settings, onChange]);
   function update(asset: keyof QuoteSettings, patch: Partial<QuoteRule>) {
     setSettings(current => ({ ...current, [asset]: { ...current[asset], ...patch } }));
   }

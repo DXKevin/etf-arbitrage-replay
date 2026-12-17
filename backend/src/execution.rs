@@ -1,0 +1,795 @@
+//! Deterministic replay matching against displayed depth. No broker connection.
+use crate::iopv::{millis, number, visit_options};
+use axum::{Json, extract::State, http::StatusCode};
+use quantstone_sdk::{QuantStoneClient, ReadOptions};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, Mutex, OnceLock},
+};
+
+const SCALE: f64 = 1_000_000.;
+fn price(v: f64) -> Option<u64> {
+    (v.is_finite() && v > 0.)
+        .then(|| (v * SCALE).round() as u64)
+        .filter(|v| *v > 0)
+}
+fn amount(v: u128) -> f64 {
+    v as f64 / SCALE
+}
+fn continuous(t: u32) -> bool {
+    (34_200_000..41_400_000).contains(&t) || (46_800_000..54_000_000).contains(&t)
+}
+fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+    v[key]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("缺少 {key}"))
+}
+fn integer(v: &Value, key: &str) -> Result<u64, String> {
+    number(v, key)
+        .filter(|n| *n > 0. && n.fract() == 0.)
+        .map(|n| n as u64)
+        .ok_or_else(|| format!("{key} 应为正整数"))
+}
+
+#[derive(Clone, Copy, Default)]
+struct Level {
+    price: u64,
+    quantity: u64,
+}
+#[derive(Clone)]
+struct Frame {
+    time: u32,
+    sequence: u64,
+    last: Option<u64>,
+    bids: [Level; 10],
+    asks: [Level; 10],
+}
+#[derive(Default)]
+struct Market {
+    frames: Vec<Frame>,
+    error: Option<String>,
+}
+impl Market {
+    fn at(&self, time: u32) -> Option<usize> {
+        self.frames
+            .partition_point(|f| f.time <= time)
+            .checked_sub(1)
+    }
+    fn load(base: &str, date: &str, code: &str, asset: &str) -> Self {
+        let mut market = Self::default();
+        let result = (|| -> Result<(), String> {
+            let (symbol, exchange) = code.split_once('.').ok_or("证券代码格式错误")?;
+            if !["SH", "SZ"].contains(&exchange) {
+                return Err("该市场盘口尚未接入".into());
+            }
+            let client = QuantStoneClient::new(base).map_err(|e| e.to_string())?;
+            let mut fields = vec![
+                "snapshot_time".to_string(),
+                "send_time".into(),
+                "source_row_no".into(),
+                "base_source_row_no".into(),
+                "last_px".into(),
+            ];
+            for side in ["bid", "offer"] {
+                for n in 1..=10 {
+                    fields.push(format!("{side}_price_{n}"));
+                    fields.push(format!(
+                        "{side}_{}_{}",
+                        if exchange == "SH" { "order_qty" } else { "qty" },
+                        n
+                    ));
+                }
+            }
+            visit_options(
+                &client,
+                &format!("zhongtai.cn.{asset}.l2_depth.{}", exchange.to_lowercase()),
+                &ReadOptions::new()
+                    .start(date)
+                    .end(date)
+                    .filter("symbol", symbol),
+                &fields.iter().map(String::as_str).collect::<Vec<_>>(),
+                |row| {
+                    let Some(time) = millis(&row) else {
+                        return;
+                    };
+                    let levels = |side: &str| {
+                        std::array::from_fn(|i| {
+                            let px =
+                                number(&row, &format!("{side}_price_{}", i + 1)).and_then(price);
+                            let qty = number(
+                                &row,
+                                &format!(
+                                    "{side}_{}_{}",
+                                    if exchange == "SH" { "order_qty" } else { "qty" },
+                                    i + 1
+                                ),
+                            );
+                            Level {
+                                price: px.unwrap_or(0),
+                                quantity: qty.filter(|q| *q > 0. && q.fract() == 0.).unwrap_or(0.)
+                                    as u64,
+                            }
+                        })
+                    };
+                    market.frames.push(Frame {
+                        time,
+                        sequence: number(&row, "source_row_no")
+                            .or_else(|| number(&row, "base_source_row_no"))
+                            .unwrap_or(0.) as u64,
+                        last: number(&row, "last_px").and_then(price),
+                        bids: levels("bid"),
+                        asks: levels("offer"),
+                    });
+                },
+            )?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            market.frames.clear();
+            market.error = Some(e);
+        }
+        market.frames.sort_by_key(|f| (f.time, f.sequence));
+        market
+    }
+}
+
+#[derive(Clone)]
+struct Spec {
+    id: u64,
+    batch: u64,
+    etf: String,
+    code: String,
+    asset: String,
+    buy: bool,
+    quantity: u64,
+    limit: Option<u64>,
+    error: Option<String>,
+}
+struct Order {
+    spec: Spec,
+    time: u32,
+    filled: u64,
+    amount: u128,
+    status: &'static str,
+    reason: String,
+}
+impl Order {
+    fn active(&self) -> bool {
+        self.status == "挂单" || self.status == "部分成交"
+    }
+}
+struct Fill {
+    order: u64,
+    code: String,
+    buy: bool,
+    time: u32,
+    snapshot_time: u32,
+    sequence: u64,
+    price: u64,
+    quantity: u64,
+    level: usize,
+}
+#[derive(Clone)]
+enum Action {
+    Submit(Vec<Spec>),
+    Cancel(u64),
+}
+#[derive(Clone)]
+struct Command {
+    time: u32,
+    action: Action,
+}
+#[derive(Default)]
+struct Runtime {
+    orders: Vec<Order>,
+    fills: Vec<Fill>,
+    positions: BTreeMap<String, u64>,
+    books: HashMap<String, (usize, Frame)>,
+    logs: Vec<Value>,
+    spent: u128,
+    received: u128,
+}
+impl Runtime {
+    fn frozen(&self, code: &str) -> u64 {
+        self.orders
+            .iter()
+            .filter(|o| !o.spec.buy && o.spec.code == code && o.active())
+            .map(|o| o.spec.quantity - o.filled)
+            .sum()
+    }
+    fn available(&self, code: &str) -> u64 {
+        self.positions
+            .get(code)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(self.frozen(code))
+    }
+    fn match_code(&mut self, code: &str, time: u32) {
+        let Some((_, book)) = self.books.get_mut(code) else {
+            return;
+        };
+        if !continuous(time) || !continuous(book.time) {
+            return;
+        }
+        // Submission order is the FIFO tie-breaker for our simulated orders.
+        for order in self
+            .orders
+            .iter_mut()
+            .filter(|o| o.spec.code == code && o.active())
+        {
+            let previously_filled = order.filled;
+            let levels = if order.spec.buy {
+                &mut book.asks
+            } else {
+                &mut book.bids
+            };
+            let mut indices: Vec<_> = (0..10)
+                .filter(|i| levels[*i].price > 0 && levels[*i].quantity > 0)
+                .collect();
+            indices.sort_by_key(|i| {
+                if order.spec.buy {
+                    levels[*i].price
+                } else {
+                    u64::MAX - levels[*i].price
+                }
+            });
+            for i in indices {
+                let level = &mut levels[i];
+                let limit = order.spec.limit.unwrap();
+                if (order.spec.buy && level.price > limit)
+                    || (!order.spec.buy && level.price < limit)
+                {
+                    break;
+                }
+                let quantity = (order.spec.quantity - order.filled).min(level.quantity);
+                if quantity == 0 {
+                    break;
+                }
+                let value = level.price as u128 * quantity as u128;
+                order.filled += quantity;
+                order.amount += value;
+                level.quantity -= quantity;
+                let position = self.positions.entry(code.into()).or_default();
+                if order.spec.buy {
+                    *position += quantity;
+                    self.spent += value;
+                } else {
+                    *position -= quantity;
+                    self.received += value;
+                }
+                self.fills.push(Fill {
+                    order: order.spec.id,
+                    code: code.into(),
+                    buy: order.spec.buy,
+                    time,
+                    snapshot_time: book.time,
+                    sequence: book.sequence,
+                    price: level.price,
+                    quantity,
+                    level: i + 1,
+                });
+                order.status = if order.filled == order.spec.quantity {
+                    "已成交"
+                } else {
+                    "部分成交"
+                };
+            }
+            if order.filled > previously_filled {
+                self.logs.push(json!({"time":time,"message":format!("委托 {} 成交 {} 股/份，累计 {}/{}，{}",order.spec.id,order.filled-previously_filled,order.filled,order.spec.quantity,order.status)}));
+            }
+        }
+    }
+    fn apply(&mut self, command: &Command) {
+        match &command.action {
+            Action::Submit(specs) => {
+                for spec in specs {
+                    let reason = spec.error.clone().or_else(|| {
+                        (!spec.buy && self.available(&spec.code) < spec.quantity)
+                            .then(|| "可用持仓不足".into())
+                    });
+                    let status = if reason.is_some() {
+                        "已拒绝"
+                    } else {
+                        "挂单"
+                    };
+                    self.logs.push(json!({"time":command.time,"message":format!("委托 {} {} {} {} 股/份：{}{}",spec.id,spec.code,if spec.buy {"买入"}else{"卖出"},spec.quantity,status,reason.as_ref().map(|r|format!("，{r}")).unwrap_or_default())}));
+                    self.orders.push(Order {
+                        spec: spec.clone(),
+                        time: command.time,
+                        filled: 0,
+                        amount: 0,
+                        status,
+                        reason: reason.unwrap_or_default(),
+                    });
+                    self.match_code(&spec.code, command.time);
+                }
+            }
+            Action::Cancel(id) => {
+                if let Some(order) = self
+                    .orders
+                    .iter_mut()
+                    .find(|o| o.spec.id == *id && o.active())
+                {
+                    order.status = "已撤单";
+                    self.logs.push(json!({"time":command.time,"message":format!("委托 {id} 撤单，撤销 {} 股/份",order.spec.quantity-order.filled)}));
+                }
+            }
+        }
+    }
+    fn view(&self, time: u32) -> Value {
+        let orders: Vec<_> = self.orders.iter().rev().map(|o| json!({"id":o.spec.id,"batch":o.spec.batch,"etf":o.spec.etf,"code":o.spec.code,"asset":o.spec.asset,"side":if o.spec.buy {"买入"}else{"卖出"},"time":o.time,
+            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active()})).collect();
+        let fills: Vec<_> = self.fills.iter().enumerate().rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
+        let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":self.frozen(code),"available":self.available(code)})).collect();
+        json!({"time":time,"orders":orders,"fills":fills,"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
+    }
+}
+
+#[derive(Default)]
+struct Session {
+    runtime: Runtime,
+    markets: HashMap<String, Arc<Market>>,
+    commands: Vec<Command>,
+    cursor: usize,
+    clock: u32,
+    started: bool,
+    next_id: u64,
+    next_batch: u64,
+    requests: HashSet<String>,
+    plans: HashMap<String, Plan>,
+}
+impl Session {
+    fn advance(&mut self, target: u32) {
+        if target < self.clock {
+            self.runtime = Runtime::default();
+            self.cursor = 0;
+            self.started = false;
+        }
+        // Include every intervening snapshot, even when the UI skips seconds at high speed.
+        let mut events: Vec<(u32, u8, String, usize)> = vec![];
+        for (code, market) in &self.markets {
+            let start = if self.started {
+                market.frames.partition_point(|f| f.time <= self.clock)
+            } else {
+                0
+            };
+            let end = market.frames.partition_point(|f| f.time <= target);
+            for i in start..end {
+                events.push((market.frames[i].time, 0, code.clone(), i));
+            }
+        }
+        for i in self.cursor..self.commands.len() {
+            let c = &self.commands[i];
+            if c.time > target {
+                break;
+            }
+            events.push((c.time, 1, String::new(), i));
+        }
+        events.sort();
+        for (time, kind, code, i) in events {
+            if kind == 0 {
+                self.runtime
+                    .books
+                    .insert(code.clone(), (i, self.markets[&code].frames[i].clone()));
+                self.runtime.match_code(&code, time);
+            } else {
+                self.runtime.apply(&self.commands[i]);
+                self.cursor = i + 1;
+            }
+        }
+        self.clock = target;
+        self.started = true;
+    }
+    fn append(&mut self, action: Action) {
+        // A new action after a rewind creates a new branch, discarding future commands.
+        self.commands.truncate(self.cursor);
+        let command = Command {
+            time: self.clock,
+            action,
+        };
+        self.runtime.apply(&command);
+        self.commands.push(command);
+        self.cursor += 1;
+    }
+    fn load_market(&mut self, base: &str, date: &str, code: &str, asset: &str) {
+        if self.markets.contains_key(code) {
+            return;
+        }
+        let market = Arc::new(Market::load(base, date, code, asset));
+        if let Some(i) = market.at(self.clock) {
+            self.runtime
+                .books
+                .insert(code.into(), (i, market.frames[i].clone()));
+        }
+        self.markets.insert(code.into(), market);
+    }
+}
+
+struct Plan {
+    unit: u64,
+    stocks: Vec<(String, u64)>,
+}
+fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
+    let market = match code.rsplit('.').next() {
+        Some("SH") => "sh",
+        Some("SZ") => "sz",
+        _ => return Err("不支持的 ETF 市场".into()),
+    };
+    let client = QuantStoneClient::new(base).map_err(|e| e.to_string())?;
+    let options = ReadOptions::new()
+        .start(date)
+        .end(date)
+        .filter("ts_code", code);
+    let mut pcf = Value::Null;
+    visit_options(
+        &client,
+        &format!("tushare.cn.etf.etf_bs_{market}_detail"),
+        &options,
+        &["ann_date", "trade_date", "creation_redemption_unit"],
+        |r| {
+            if r["ann_date"].as_str() == Some(date)
+                && (pcf.is_null() || r["trade_date"].as_str() >= pcf["trade_date"].as_str())
+            {
+                pcf = r;
+            }
+        },
+    )?;
+    let unit = integer(&pcf, "creation_redemption_unit")?;
+    let mut stocks = BTreeMap::new();
+    let mut invalid = None;
+    visit_options(
+        &client,
+        &format!("tushare.cn.etf.etf_{market}_cons"),
+        &options,
+        &["con_code", "trade_date", "qty", "sub_flag"],
+        |r| {
+            if r["trade_date"].as_str() != Some(date) {
+                return;
+            }
+            let flag = r["sub_flag"].as_str().unwrap_or("");
+            if flag.ends_with("必须") || number(&r, "qty") == Some(0.) {
+                return;
+            }
+            if !["允许", "禁止", "退补", "深市或京市退补", "港市退补"].contains(&flag)
+            {
+                invalid = Some("篮子含未支持的现金替代标志".into());
+                return;
+            }
+            match (string(&r, "con_code"), integer(&r, "qty")) {
+                (Ok(code), Ok(qty)) => {
+                    *stocks.entry(code.to_owned()).or_insert(0_u64) += qty;
+                }
+                _ => invalid = Some("篮子证券或数量缺失".into()),
+            }
+        },
+    )?;
+    if let Some(e) = invalid {
+        return Err(e);
+    }
+    Ok(Plan {
+        unit,
+        stocks: stocks.into_iter().collect(),
+    })
+}
+
+type Sessions = Mutex<HashMap<String, Arc<Mutex<Session>>>>;
+static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+pub async fn query(State(base): State<String>, Json(body): Json<Value>) -> crate::ApiResult {
+    let result = tokio::task::spawn_blocking(move || handle(&base, body))
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error":e.to_string()})),
+            )
+        })?;
+    result
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error":e}))))
+}
+fn handle(base: &str, body: Value) -> Result<Value, String> {
+    let session = string(&body, "session")?;
+    let date = string(&body, "date")?;
+    let action = string(&body, "action")?;
+    let time = body["time"]
+        .as_u64()
+        .filter(|t| *t < 86_400_000)
+        .ok_or("无效回放时间")? as u32;
+    let key = format!("{base}/{session}/{date}");
+    let slot = SESSIONS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .entry(key)
+        .or_default()
+        .clone();
+    let mut s = slot.lock().unwrap();
+    s.advance(time);
+    if action != "advance" {
+        let request = string(&body, "request_id")?;
+        if s.requests.contains(request) {
+            return Ok(s.runtime.view(time));
+        }
+        match action {
+            "submit" => {
+                let code = string(&body, "code")?;
+                let asset = string(&body, "asset")?;
+                if !["etf", "stock"].contains(&asset) {
+                    return Err("未知委托资产类型".into());
+                }
+                let direction = string(&body, "direction")?;
+                if !["申购", "赎回"].contains(&direction) {
+                    return Err("未知套利方向".into());
+                }
+                let units = integer(&body, "units")?;
+                let rule = &body["rule"];
+                let mode = string(rule, "mode")?;
+                if !["fixed", "latest", "book"].contains(&mode) {
+                    return Err("未知报价方式".into());
+                }
+                let fixed = if mode == "fixed" {
+                    Some(
+                        number(rule, "price")
+                            .and_then(price)
+                            .ok_or("请填写有效固定价格")?,
+                    )
+                } else {
+                    None
+                };
+                let level = if mode == "book" {
+                    let n = integer(rule, "level")?;
+                    if n > 10 {
+                        return Err("盘口档位应为 1–10".into());
+                    }
+                    n as usize - 1
+                } else {
+                    0
+                };
+                if mode == "book" && ![Some("bid"), Some("ask")].contains(&rule["side"].as_str()) {
+                    return Err("未知盘口方向".into());
+                }
+                if !s.plans.contains_key(code) {
+                    let p = load_plan(base, date, code)?;
+                    s.plans.insert(code.into(), p);
+                }
+                let plan = &s.plans[code];
+                let targets = if asset == "etf" {
+                    vec![(code.to_owned(), plan.unit)]
+                } else {
+                    plan.stocks.clone()
+                };
+                if targets.is_empty() {
+                    return Err("该篮子没有可提交的实物成分".into());
+                }
+                let buy = if asset == "etf" {
+                    direction == "赎回"
+                } else {
+                    direction == "申购"
+                };
+                s.next_batch += 1;
+                let batch = s.next_batch;
+                let mut specs = vec![];
+                for (symbol, qty) in targets {
+                    s.load_market(base, date, &symbol, asset);
+                    let market = &s.markets[&symbol];
+                    let frame = market.at(time).map(|i| &market.frames[i]);
+                    let limit = match mode {
+                        "fixed" => fixed,
+                        "latest" => frame.and_then(|f| f.last),
+                        _ => frame.and_then(|f| {
+                            let l = if rule["side"] == "bid" {
+                                f.bids[level]
+                            } else {
+                                f.asks[level]
+                            };
+                            (l.price > 0).then_some(l.price)
+                        }),
+                    };
+                    let error = market
+                        .error
+                        .clone()
+                        .or_else(|| market.frames.is_empty().then(|| "无当日盘口数据".into()))
+                        .or_else(|| limit.is_none().then(|| "当前时刻没有所选报价".into()));
+                    s.next_id += 1;
+                    specs.push(Spec {
+                        id: s.next_id,
+                        batch,
+                        etf: code.into(),
+                        code: symbol,
+                        asset: asset.into(),
+                        buy,
+                        quantity: qty.checked_mul(units).ok_or("委托数量溢出")?,
+                        limit,
+                        error,
+                    });
+                }
+                s.append(Action::Submit(specs));
+            }
+            "cancel" => {
+                let id = integer(&body, "order_id")?;
+                s.append(Action::Cancel(id));
+            }
+            "reset" => {
+                *s = Session::default();
+                s.advance(time);
+            }
+            _ => return Err("未知执行操作".into()),
+        }
+        s.requests.insert(request.into());
+    }
+    Ok(s.runtime.view(time))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const T: u32 = 34_200_000;
+    fn level(p: f64, q: u64) -> Level {
+        Level {
+            price: price(p).unwrap(),
+            quantity: q,
+        }
+    }
+    fn frame(time: u32, asks: &[(f64, u64)], bids: &[(f64, u64)]) -> Frame {
+        let mut f = Frame {
+            time,
+            sequence: time as u64,
+            last: Some(price(10.).unwrap()),
+            asks: [Level::default(); 10],
+            bids: [Level::default(); 10],
+        };
+        for (i, (p, q)) in asks.iter().enumerate() {
+            f.asks[i] = level(*p, *q);
+        }
+        for (i, (p, q)) in bids.iter().enumerate() {
+            f.bids[i] = level(*p, *q);
+        }
+        f
+    }
+    fn spec(id: u64, buy: bool, qty: u64, px: f64) -> Spec {
+        Spec {
+            id,
+            batch: id,
+            etf: "TEST.SH".into(),
+            code: "TEST.SH".into(),
+            asset: "etf".into(),
+            buy,
+            quantity: qty,
+            limit: price(px),
+            error: None,
+        }
+    }
+    fn session(frames: Vec<Frame>) -> Session {
+        Session {
+            markets: HashMap::from([(
+                "TEST.SH".into(),
+                Arc::new(Market {
+                    frames,
+                    error: None,
+                }),
+            )]),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn walks_depth_at_opposite_prices_with_limit_and_shared_snapshot_capacity() {
+        let mut s = session(vec![
+            frame(T, &[(10., 30), (10.1, 40), (10.2, 100)], &[(9.9, 500)]),
+            frame(T + 2000, &[(10.05, 50)], &[]),
+        ]);
+        s.advance(T);
+        s.append(Action::Submit(vec![spec(1, true, 100, 10.1)]));
+        assert_eq!(s.runtime.orders[0].filled, 70);
+        assert_eq!(s.runtime.orders[0].status, "部分成交");
+        assert!((amount(s.runtime.spent) - 704.).abs() < 1e-9);
+        s.append(Action::Submit(vec![spec(2, true, 100, 10.1)]));
+        s.advance(T + 1000);
+        s.advance(T + 1000);
+        assert_eq!(s.runtime.orders[1].filled, 0);
+        assert_eq!(s.runtime.fills.len(), 2);
+        s.advance(T + 2000);
+        assert_eq!(s.runtime.orders[0].filled, 100);
+        assert_eq!(s.runtime.orders[1].filled, 20);
+        assert_eq!(s.runtime.positions["TEST.SH"], 120);
+        assert_eq!(s.runtime.fills[2].price, price(10.05).unwrap());
+    }
+    #[test]
+    fn sells_reserve_holdings_cancel_releases_and_never_short() {
+        let mut s = session(vec![frame(T, &[(10., 100)], &[(9.9, 40)])]);
+        s.advance(T);
+        s.append(Action::Submit(vec![spec(1, true, 100, 10.)]));
+        s.append(Action::Submit(vec![spec(2, false, 80, 9.9)]));
+        assert_eq!(s.runtime.orders[1].filled, 40);
+        assert_eq!(s.runtime.positions["TEST.SH"], 60);
+        assert_eq!(s.runtime.available("TEST.SH"), 20);
+        assert_eq!(s.runtime.frozen("TEST.SH"), 40);
+        s.append(Action::Submit(vec![spec(3, false, 30, 9.9)]));
+        assert_eq!(s.runtime.orders[2].status, "已拒绝");
+        s.append(Action::Cancel(2));
+        assert_eq!(s.runtime.available("TEST.SH"), 60);
+        assert_eq!(s.runtime.orders[1].filled, 40);
+        assert_eq!(amount(s.runtime.received), 396.);
+        assert_eq!(s.runtime.orders[1].status, "已撤单");
+    }
+    #[test]
+    fn skips_no_intermediate_snapshot_and_rewind_reproduces_fills_and_branching() {
+        let mut s = session(vec![
+            frame(T, &[(11., 10)], &[]),
+            frame(T + 1000, &[(10., 5)], &[]),
+            frame(T + 2000, &[(11., 20)], &[]),
+            frame(T + 4000, &[(10., 5)], &[]),
+        ]);
+        s.advance(T);
+        s.append(Action::Submit(vec![spec(1, true, 10, 10.)]));
+        s.advance(T + 3000);
+        assert_eq!(s.runtime.orders[0].filled, 5);
+        s.append(Action::Cancel(1));
+        s.advance(T + 5000);
+        let original = s.runtime.view(T + 5000);
+        s.advance(T - 1);
+        assert!(s.runtime.orders.is_empty());
+        assert!(s.runtime.fills.is_empty());
+        s.advance(T + 5000);
+        assert_eq!(s.runtime.view(T + 5000), original);
+        s.advance(T + 1500);
+        s.append(Action::Submit(vec![spec(2, true, 10, 10.)]));
+        s.advance(T + 5000);
+        assert_eq!(s.runtime.orders[0].status, "已成交"); // Future cancellation was discarded.
+        assert_eq!(s.runtime.orders[1].filled, 0); // Existing order consumed this snapshot first.
+    }
+    #[test]
+    fn ignores_auction_snapshots_and_does_not_use_future_book() {
+        let mut s = session(vec![
+            frame(T - 1000, &[(10., 100)], &[]),
+            frame(T + 1000, &[(10., 7)], &[]),
+        ]);
+        assert!(s.markets["TEST.SH"].at(T - 2000).is_none());
+        s.advance(T);
+        s.append(Action::Submit(vec![spec(1, true, 10, 10.)]));
+        assert_eq!(s.runtime.orders[0].filled, 0);
+        s.advance(T + 1000);
+        assert_eq!(s.runtime.orders[0].filled, 7);
+        assert_eq!(s.runtime.fills[0].time, T + 1000);
+    }
+    #[test]
+    fn request_idempotency_unit_scaling_quote_lock_and_missing_prices() {
+        let base = "test";
+        let date = "2025-11-13";
+        let id = "execution-unit-test";
+        let mut s = session(vec![
+            frame(T, &[(10., 7)], &[(9.9, 10)]),
+            frame(T + 1000, &[(10.1, 100)], &[]),
+        ]);
+        s.plans.insert(
+            "TEST.SH".into(),
+            Plan {
+                unit: 10,
+                stocks: vec![],
+            },
+        );
+        SESSIONS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .insert(format!("{base}/{id}/{date}"), Arc::new(Mutex::new(s)));
+        let mut request = json!({"session":id,"date":date,"time":T,"action":"submit","request_id":"one","code":"TEST.SH","asset":"etf","direction":"赎回","units":2,"rule":{"mode":"book","side":"ask","level":1}});
+        let first = handle(base, request.clone()).unwrap();
+        assert_eq!(first["orders"][0]["quantity"], 20);
+        assert_eq!(first["orders"][0]["filled"], 7);
+        assert_eq!(first, handle(base, request.clone()).unwrap());
+        request["action"] = json!("advance");
+        request["time"] = json!(T + 1000);
+        let later = handle(base, request.clone()).unwrap();
+        assert_eq!(later["orders"][0]["filled"], 7); // The selected ask price stays locked at 10.
+        request["action"] = json!("submit");
+        request["request_id"] = json!("two");
+        request["rule"]["level"] = json!(10);
+        let rejected = handle(base, request.clone()).unwrap();
+        assert_eq!(rejected["orders"][0]["status"], "已拒绝");
+        request["rule"] = json!({"mode":"fixed","price":0});
+        request["request_id"] = json!("invalid");
+        assert!(handle(base, request).is_err());
+    }
+}

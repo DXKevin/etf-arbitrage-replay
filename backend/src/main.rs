@@ -7,6 +7,7 @@ use axum::{
 use quantstone_sdk::{QuantStoneClient, ReadOptions};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+mod execution;
 mod iopv;
 mod volume_reference;
 
@@ -100,6 +101,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/data/{dataset}/{operation}", get(query))
         .route("/api/iopv", get(iopv::query))
         .route("/api/volume-reference", get(volume_reference::query))
+        .route("/api/execution", axum::routing::post(execution::query))
         .with_state(base);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Replay API listening on {address}");

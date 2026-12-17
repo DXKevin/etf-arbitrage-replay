@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import VirtualEtfTable from './VirtualEtfTable';
 import { useIopv } from './useIopv';
 import { useWatchlist } from './useWatchlist';
+import { useExecution } from './useExecution';
 import PanelDivider from './PanelDivider';
 import { snapshotMillis, latestSnapshot, clockText } from './replay-clock';
 import RealTradePanel from './RealTradePanel';
@@ -15,6 +16,7 @@ export default function RealApp() {
   const [depth, setDepth] = useState<Row[]>([]), [depthStatus, setDepthStatus] = useState('尚未加载');
   const [clock, setClock] = useState(34200000), [playing, setPlaying] = useState(false), [speed, setSpeed] = useState(1);
   const [reload, setReload] = useState(0);
+  const execution = useExecution(date, clock);
   const { codes: favorites, onlyFavorites, toggleFavorite, setOnlyFavorites } = useWatchlist();
   const { valuations, error: iopvError } = useIopv(date, clock, reload);
   const [sort, setSort] = useState('ts_code'), [descending, setDescending] = useState(false);
@@ -105,7 +107,7 @@ export default function RealApp() {
         </div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}
           favorites={favorites} onToggleFavorite={toggleFavorite} emptyContent={onlyFavorites ? <><span>{search ? '无匹配自选' : '暂无当日有 PCF 的自选标的'}</span><button onClick={() => { setOnlyFavorites(false); setSearch(''); }}>添加标的</button></> : undefined}/></section>
         <PanelDivider/>
-        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} clock={clock} reload={reload}/>
+        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} clock={clock} reload={reload} execution={execution}/>
           <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div>{depthStatus && <div className="depth-controls"><span>{depthStatus}</span></div>}
 
           <div className="real-book-meta">{current ? snapshotTime(current) : depth.length ? '当前时刻尚无快照' : '尚无盘口'}</div>

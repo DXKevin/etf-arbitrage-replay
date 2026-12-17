@@ -1,0 +1,60 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { QuoteRule } from './ExecutionQuotes';
+
+export type Order = { id: number; batch: number; etf: string; code: string; side: string; time: number; quantity: number; filled: number; remaining: number; limit: number | null; average: number | null; amount: number; status: string; reason: string; cancelable: boolean };
+export type Fill = { id: number; order: number; code: string; side: string; time: number; snapshot_time: number; price: number; quantity: number; amount: number; level: number };
+type ExecutionState = { time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
+const uniqueId = () => `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')}`;
+
+export function useExecution(date: string, clock: number) {
+  const [session] = useState(() => {
+    const saved = sessionStorage.getItem('etf-execution-session');
+    if (saved) return saved;
+    const value = uniqueId(); sessionStorage.setItem('etf-execution-session', value); return value;
+  });
+  const latest = useRef({ date, clock }); latest.current = { date, clock };
+  const [result, setResult] = useState<{ date: string; data: ExecutionState } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const inFlight = useRef(false);
+  const lastTime = useRef(-1);
+  const send = useCallback((action: string, fields: Record<string, unknown> = {}) => {
+    const request = { session, date, action, ...fields, request_id: uniqueId() };
+    const run = async () => {
+      if (latest.current.date !== date) return;
+      inFlight.current = true;
+      try {
+        const time = Math.floor(latest.current.clock);
+        const response = await fetch('/api/execution', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, time }) });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || response.statusText);
+        if (latest.current.date === date) { setResult({ date, data: body }); setError(''); lastTime.current = time; }
+      } catch (e) { if (latest.current.date === date) setError(String(e)); }
+      finally { inFlight.current = false; }
+    };
+    const task = queue.current.then(run, run); queue.current = task; return task;
+  }, [date, session]);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    lastTime.current = -1; setError('');
+    async function poll() {
+      if (!inFlight.current && Math.floor(latest.current.clock) !== lastTime.current) await send('advance');
+      if (!stopped) timer = setTimeout(poll, 250);
+    }
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [send]);
+  const action = useCallback(async (kind: string, fields: Record<string, unknown> = {}) => {
+    setBusy(true); try { await send(kind, fields); } finally { setBusy(false); }
+  }, [send]);
+  return {
+    data: result?.date === date && result.data.time <= clock ? result.data : null,
+    busy, error,
+    submit: (code: string, units: number, direction: string, asset: 'etf' | 'stock', rule: QuoteRule) => action('submit', { code, units, direction, asset, rule }),
+    cancel: (order_id: number) => action('cancel', { order_id }),
+    reset: () => action('reset'),
+  };
+}
+export type Execution = ReturnType<typeof useExecution>;
