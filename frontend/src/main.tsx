@@ -6,4 +6,5 @@ import './dense.css';
 import './real.css';
 import './details.css';
 import './workspace.css';
+import './splitter.css';
 createRoot(document.getElementById('root')!).render(<React.StrictMode><Root /></React.StrictMode>);
