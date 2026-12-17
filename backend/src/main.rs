@@ -7,6 +7,7 @@ use axum::{
 use quantstone_sdk::{QuantStoneClient, ReadOptions};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+mod iopv;
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
@@ -96,6 +97,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(|| async { Json(json!({"status": "ok"})) }),
         )
         .route("/api/data/{dataset}/{operation}", get(query))
+        .route("/api/iopv", get(iopv::query))
         .with_state(base);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Replay API listening on {address}");

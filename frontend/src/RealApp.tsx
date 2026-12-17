@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import VirtualEtfTable from './VirtualEtfTable';
+import { useIopv } from './useIopv';
 import PanelDivider from './PanelDivider';
 import { snapshotMillis, latestSnapshot, clockText } from './replay-clock';
 import RealTradePanel from './RealTradePanel';
@@ -13,6 +14,7 @@ export default function RealApp() {
   const [depth, setDepth] = useState<Row[]>([]), [depthStatus, setDepthStatus] = useState('尚未加载');
   const [clock, setClock] = useState(34200000), [playing, setPlaying] = useState(false), [speed, setSpeed] = useState(1);
   const [reload, setReload] = useState(0);
+  const { valuations, error: iopvError } = useIopv(date, clock, reload);
   const [sort, setSort] = useState('ts_code'), [descending, setDescending] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -65,6 +67,10 @@ export default function RealApp() {
       // Query is by disclosure date; retain both dates and choose deterministically.
       if (!existing.ann_date || String(row.trade_date) >= String(existing.trade_date)) map.set(code, {...existing, ...row});
     }
+    for (const value of valuations) {
+      const code = String(value.ts_code);
+      if (map.has(code)) Object.assign(map.get(code)!, value);
+    }
     return [...map.values()].filter(r => r.ann_date && (String(r.ts_code) + String(r.csname ?? r.etf_name ?? '')).toLowerCase().includes(search.toLowerCase()))
       .sort((a,b) => {
         const x = a[sort], y = b[sort];
@@ -72,7 +78,7 @@ export default function RealApp() {
         if (y == null) return -1;
         return (typeof x === 'number' && typeof y === 'number' ? x-y : String(x).localeCompare(String(y))) * (descending ? -1 : 1);
       });
-  }, [basic, pcfs, date, search, sort, descending]);
+  }, [basic, pcfs, date, search, sort, descending, valuations]);
   const selectedBasic = basic.find(r => r.ts_code === selected);
   const pcf = pcfs.filter(r => r.ts_code === selected).sort((a,b) => String(b.trade_date).localeCompare(String(a.trade_date)))[0];
   const times = useMemo(() => depth.map(snapshotMillis), [depth]);
@@ -88,6 +94,7 @@ export default function RealApp() {
     <main>
       <section className="clockbar"><label>回放日期 <input aria-label="数据日期" type="date" value={date} onChange={e => { setDate(e.target.value); setPlaying(false); setClock(34200000); }}/></label><label>回放时钟 <input aria-label="回放时钟" type="time" step="1" value={clockText(clock)} onChange={e => { if (!e.target.value) return; const [h,m,s=0] = e.target.value.split(':').map(Number); setPlaying(false); setClock((h*3600+m*60+s)*1000); }}/></label><button className="primary" onClick={() => setPlaying(!playing)} disabled={clock >= 54000000}>{playing ? '暂停回放' : '播放回放'}</button><button onClick={() => { setPlaying(false); setClock(t => Math.min(54000000,t+1000)); }}>前进 1 秒</button><select aria-label="回放速度" value={speed} onChange={e=>setSpeed(+e.target.value)}>{[1,5,10,30,60].map(n=><option key={n} value={n}>{n}×</option>)}</select><button onClick={() => { setPlaying(false); setClock(34200000); }}>重置时钟</button><button onClick={() => setReload(v=>v+1)} disabled={loading}>刷新数据</button><span className="real-data-note">统一时钟 · 真实数据</span></section>
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
+      {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}
       <div className="console-grid">
         <section className="panel market-panel"><div className="market-toolbar"><input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span></div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}/></section>
         <PanelDivider/>

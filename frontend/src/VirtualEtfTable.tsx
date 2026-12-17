@@ -47,7 +47,7 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
   useLayoutEffect(() => {
     viewport.current!.scrollTop = 0;
     setScrollTop(0);
-  }, [rows]);
+  }, [rows.length, sort, descending]);
   const start = Math.min(rows.length, Math.max(0, Math.floor(Math.max(0, scrollTop - HEADER_HEIGHT) / ROW_HEIGHT) - BUFFER));
   const end = Math.min(rows.length, start + Math.ceil(height / ROW_HEIGHT) + BUFFER * 2 + 1);
   return <div ref={viewport} className="market-scroll" onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
@@ -90,7 +90,7 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
           onClick={() => onSelect(String(row.ts_code))}>
           <td><button className="symbol-button" onClick={e => { e.stopPropagation(); onSelect(String(row.ts_code)); }}>{show(row.ts_code)}</button></td>
           <td className="fund-name" title={show(row.csname ?? row.etf_name)}>{show(row.csname ?? row.etf_name)}</td>
-          {columns.slice(2).map(([key]) => <td key={key} title={show(row[key])}>{show(row[key])}</td>)}
+          {columns.slice(2).map(([key]) => <td key={key} title={key === 'calculated_iopv' && row[key] == null ? String(row.iopv_status ?? '待计算') : show(row[key])}>{show(row[key], key === 'calculated_iopv' ? 4 : undefined)}</td>)}
         </tr>)}
         {end < rows.length && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={columns.length} style={{ height: (rows.length - end) * ROW_HEIGHT }}/></tr>}
       </tbody>
