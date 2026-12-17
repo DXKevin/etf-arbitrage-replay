@@ -13,7 +13,7 @@ pub(super) struct Conversion {
     substitution: f64,
     fee: f64,
     limit: Option<u64>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
 }
 impl Conversion {
     pub(super) fn prepare(
@@ -268,6 +268,7 @@ mod tests {
                 quantity: 1,
                 limit: price(10.),
                 error: None,
+                rule: Value::Null,
             }]),
         });
         r.convert(&conversion(3, false, 1, &p), T);

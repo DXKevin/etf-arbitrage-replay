@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { QuoteRule } from './ExecutionQuotes';
+import type { QuoteRule, QuoteSettings } from './ExecutionQuotes';
 
-export type Order = { id: number; batch: number; etf: string; code: string; side: string; time: number; quantity: number; filled: number; remaining: number; limit: number | null; average: number | null; amount: number; status: string; reason: string; cancelable: boolean };
+export type Order = { id: number; batch: number; etf: string; code: string; side: string; time: number; quantity: number; filled: number; remaining: number; limit: number | null; average: number | null; amount: number; status: string; reason: string; cancelable: boolean; retryable: boolean };
 export type Fill = { id: number; order: number; code: string; side: string; time: number; snapshot_time: number; price: number; quantity: number; amount: number; level: number };
 type Conversion = { id: number; time: number; code: string; direction: string; units: number; quantity: number; cash_component: number; substitution_cash: number; fee: number; cash_flow: number; status: string; reason: string };
-type ExecutionState = { conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
+type Cycle = { id: number; code: string; direction: string; units: number; phase: number; status: string; message: string; started: number; updated: number };
+type ExecutionState = { cycles: Cycle[]; conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
 const uniqueId = () => `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')}`;
 
 export function useExecution(date: string, clock: number) {
@@ -23,7 +24,7 @@ export function useExecution(date: string, clock: number) {
   const send = useCallback((action: string, fields: Record<string, unknown> = {}) => {
     const request = { session, date, action, ...fields, request_id: uniqueId() };
     const run = async () => {
-      if (latest.current.date !== date) return;
+      if (latest.current.date !== date) return false;
       inFlight.current = true;
       try {
         const time = Math.floor(latest.current.clock);
@@ -31,7 +32,8 @@ export function useExecution(date: string, clock: number) {
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || response.statusText);
         if (latest.current.date === date && time <= latest.current.clock) { setResult({ date, data: body }); setError(''); lastTime.current = time; }
-      } catch (e) { if (latest.current.date === date) setError(String(e)); }
+        return true;
+      } catch (e) { if (latest.current.date === date) setError(String(e)); return false; }
       finally { inFlight.current = false; }
     };
     const task = queue.current.then(run, run); queue.current = task; return task;
@@ -48,13 +50,16 @@ export function useExecution(date: string, clock: number) {
     return () => { stopped = true; clearTimeout(timer); };
   }, [send]);
   const action = useCallback(async (kind: string, fields: Record<string, unknown> = {}) => {
-    setBusy(true); try { await send(kind, fields); } finally { setBusy(false); }
+    setBusy(true); try { return await send(kind, fields); } finally { setBusy(false); }
   }, [send]);
   return {
     data: result?.date === date ? result.data : null,
     busy: busy || (result?.date === date && result.data.time > clock), error,
     submit: (code: string, units: number, direction: string, asset: 'etf' | 'stock', rule: QuoteRule) => action('submit', { code, units, direction, asset, rule }),
     convert: (code: string, units: number, direction: string, fees: string | null) => action('convert', { code, units, direction, fees }),
+    startCycle: (code: string, units: number, direction: string, quotes: QuoteSettings, fees: string | null) => action('start_cycle', { code, units, direction, quotes, fees }),
+    stopCycle: (cycle_id: number) => action('stop_cycle', { cycle_id }),
+    retry: (order_id: number) => action('retry', { order_id }),
     cancel: (order_id: number) => action('cancel', { order_id }),
     reset: () => action('reset'),
   };

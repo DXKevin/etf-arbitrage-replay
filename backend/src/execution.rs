@@ -11,6 +11,9 @@ use std::{
 #[path = "conversion.rs"]
 mod conversion;
 use conversion::Conversion;
+#[path = "cycles.rs"]
+mod cycles;
+use cycles::{Cycle, CycleSpec, quoted_price};
 
 const SCALE: f64 = 1_000_000.;
 fn price(v: f64) -> Option<u64> {
@@ -150,6 +153,7 @@ struct Spec {
     quantity: u64,
     limit: Option<u64>,
     error: Option<String>,
+    rule: Value,
 }
 struct Order {
     spec: Spec,
@@ -161,7 +165,7 @@ struct Order {
 }
 impl Order {
     fn active(&self) -> bool {
-        self.status == "挂单" || self.status == "部分成交"
+        matches!(self.status, "挂单" | "部分成交" | "等待报价")
     }
 }
 struct Fill {
@@ -180,6 +184,8 @@ enum Action {
     Submit(Vec<Spec>),
     Cancel(u64),
     Convert(Conversion),
+    StartCycle(CycleSpec),
+    StopCycle(u64),
 }
 #[derive(Clone)]
 struct Command {
@@ -194,6 +200,7 @@ struct Runtime {
     books: HashMap<String, (usize, Frame)>,
     logs: Vec<Value>,
     conversions: Vec<Value>,
+    cycles: Vec<Cycle>,
     spent: u128,
     received: u128,
 }
@@ -225,6 +232,13 @@ impl Runtime {
             .iter_mut()
             .filter(|o| o.spec.code == code && o.active())
         {
+            if order.spec.limit.is_none() {
+                order.spec.limit = quoted_price(Some(book), &order.spec.rule);
+                if order.spec.limit.is_none() {
+                    continue;
+                }
+                order.status = "挂单";
+            }
             let previously_filled = order.filled;
             let levels = if order.spec.buy {
                 &mut book.asks
@@ -297,6 +311,8 @@ impl Runtime {
                     });
                     let status = if reason.is_some() {
                         "已拒绝"
+                    } else if spec.limit.is_none() {
+                        "等待报价"
                     } else {
                         "挂单"
                     };
@@ -312,6 +328,19 @@ impl Runtime {
                     self.match_code(&spec.code, command.time);
                 }
             }
+            Action::StartCycle(spec) => {
+                self.cycles.push(Cycle::new(spec.clone(), command.time));
+                self.apply(&Command {
+                    time: command.time,
+                    action: Action::Submit(spec.first.clone()),
+                });
+            }
+            Action::StopCycle(id) => self.stop_cycle(
+                *id,
+                command.time,
+                "已停止",
+                "已撤销未成交部分，保留已成交持仓",
+            ),
             Action::Convert(spec) => self.convert(spec, command.time),
             Action::Cancel(id) => {
                 if let Some(order) = self
@@ -327,10 +356,10 @@ impl Runtime {
     }
     fn view(&self, time: u32) -> Value {
         let orders: Vec<_> = self.orders.iter().rev().map(|o| json!({"id":o.spec.id,"batch":o.spec.batch,"etf":o.spec.etf,"code":o.spec.code,"asset":o.spec.asset,"side":if o.spec.buy {"买入"}else{"卖出"},"time":o.time,
-            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active()})).collect();
+            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !self.cycle_active(&o.spec.etf) && !self.orders.iter().any(|r|r.spec.rule["retry_of"]==o.spec.id)})).collect();
         let fills: Vec<_> = self.fills.iter().enumerate().rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
         let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":self.frozen(code),"available":self.available(code)})).collect();
-        json!({"time":time,"orders":orders,"fills":fills,"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
+        json!({"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
     }
 }
 
@@ -385,6 +414,7 @@ impl Session {
                 self.runtime.apply(&self.commands[i]);
                 self.cursor = i + 1;
             }
+            self.runtime.tick_cycles(time);
         }
         self.clock = target;
         self.started = true;
@@ -397,6 +427,7 @@ impl Session {
             action,
         };
         self.runtime.apply(&command);
+        self.runtime.tick_cycles(self.clock);
         self.commands.push(command);
         self.cursor += 1;
     }
@@ -414,7 +445,7 @@ impl Session {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Plan {
     unit: u64,
     stocks: Vec<(String, u64)>,
@@ -545,6 +576,9 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         match action {
             "submit" => {
                 let code = string(&body, "code")?;
+                if s.runtime.cycle_active(code) {
+                    return Err("该 ETF 正在执行整轮套利，请先停止整轮".into());
+                }
                 let asset = string(&body, "asset")?;
                 if !["etf", "stock"].contains(&asset) {
                     return Err("未知委托资产类型".into());
@@ -620,8 +654,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                     let error = market
                         .error
                         .clone()
-                        .or_else(|| market.frames.is_empty().then(|| "无当日盘口数据".into()))
-                        .or_else(|| limit.is_none().then(|| "当前时刻没有所选报价".into()));
+                        .or_else(|| market.frames.is_empty().then(|| "无当日盘口数据".into()));
                     s.next_id += 1;
                     specs.push(Spec {
                         id: s.next_id,
@@ -633,12 +666,69 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                         quantity: qty.checked_mul(units).ok_or("委托数量溢出")?,
                         limit,
                         error,
+                        rule: rule.clone(),
                     });
                 }
                 s.append(Action::Submit(specs));
             }
+            "start_cycle" => {
+                let spec = s.prepare_cycle(base, date, time, &body)?;
+                s.append(Action::StartCycle(spec));
+            }
+            "stop_cycle" => {
+                let id = integer(&body, "cycle_id")?;
+                s.append(Action::StopCycle(id));
+            }
+            "retry" => {
+                let id = integer(&body, "order_id")?;
+                let old = s
+                    .runtime
+                    .orders
+                    .iter()
+                    .find(|o| o.spec.id == id)
+                    .ok_or("委托不存在")?;
+                if !matches!(old.status, "已拒绝" | "已撤单") {
+                    return Err("仅可重试被拒绝或已撤销的剩余数量".into());
+                }
+                if s.runtime.cycle_active(&old.spec.etf) {
+                    return Err("请先停止该 ETF 的整轮执行".into());
+                }
+                let mut spec = old.spec.clone();
+                spec.quantity -= old.filled;
+                if spec.quantity == 0 {
+                    return Err("没有未完成数量".into());
+                }
+                // Retrying a retry replaces it as well, so a previous rejection cannot be submitted twice.
+                if s.runtime
+                    .orders
+                    .iter()
+                    .any(|o| o.spec.rule["retry_of"] == id)
+                {
+                    return Err("该委托已重试，请查看新委托".into());
+                }
+                if s.markets
+                    .get(&spec.code)
+                    .is_some_and(|m| m.error.is_some() || m.frames.is_empty())
+                {
+                    s.markets.remove(&spec.code);
+                }
+                s.load_market(base, date, &spec.code, &spec.asset);
+                let market = &s.markets[&spec.code];
+                spec.limit = quoted_price(market.at(time).map(|i| &market.frames[i]), &spec.rule);
+                spec.error = market
+                    .error
+                    .clone()
+                    .or_else(|| market.frames.is_empty().then(|| "无当日盘口数据".into()));
+                spec.rule["retry_of"] = json!(id);
+                s.next_id += 1;
+                spec.id = s.next_id;
+                s.append(Action::Submit(vec![spec]));
+            }
             "convert" => {
                 let code = string(&body, "code")?;
+                if s.runtime.cycle_active(code) {
+                    return Err("请先停止该 ETF 的整轮执行".into());
+                }
                 let direction = string(&body, "direction")?;
                 if !["申购", "赎回"].contains(&direction) {
                     return Err("未知申赎方向".into());
@@ -664,7 +754,23 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
             }
             "cancel" => {
                 let id = integer(&body, "order_id")?;
-                s.append(Action::Cancel(id));
+                let cycle = s
+                    .runtime
+                    .orders
+                    .iter()
+                    .find(|o| o.spec.id == id)
+                    .and_then(|o| {
+                        s.runtime
+                            .cycles
+                            .iter()
+                            .find(|c| c.active() && c.spec.id == o.spec.batch)
+                    })
+                    .map(|c| c.spec.id);
+                if let Some(cycle) = cycle {
+                    s.append(Action::StopCycle(cycle));
+                } else {
+                    s.append(Action::Cancel(id));
+                }
             }
             "reset" => {
                 *s = Session::default();
@@ -714,6 +820,7 @@ mod tests {
             quantity: qty,
             limit: price(px),
             error: None,
+            rule: Value::Null,
         }
     }
     fn session(frames: Vec<Frame>) -> Session {
@@ -843,9 +950,38 @@ mod tests {
         request["request_id"] = json!("two");
         request["rule"]["level"] = json!(10);
         let rejected = handle(base, request.clone()).unwrap();
-        assert_eq!(rejected["orders"][0]["status"], "已拒绝");
+        assert_eq!(rejected["orders"][0]["status"], "等待报价");
         request["rule"] = json!({"mode":"fixed","price":0});
         request["request_id"] = json!("invalid");
         assert!(handle(base, request).is_err());
+    }
+    #[test]
+    fn retry_only_unfilled_quantity_and_prevent_duplicate_retry() {
+        let mut s = session(vec![
+            frame(T, &[(10., 5)], &[]),
+            frame(T + 1000, &[(10., 20)], &[]),
+        ]);
+        s.advance(T);
+        let mut order = spec(1, true, 10, 10.);
+        order.rule = json!({"mode":"fixed","price":10});
+        s.next_id = 1;
+        s.append(Action::Submit(vec![order]));
+        s.append(Action::Cancel(1));
+        SESSIONS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .insert("retry-test/id/2025-11-13".into(), Arc::new(Mutex::new(s)));
+        let mut req = json!({"session":"id","date":"2025-11-13","time":T,"action":"retry","request_id":"r1","order_id":1});
+        let first = handle("retry-test", req.clone()).unwrap();
+        assert_eq!(first["orders"][0]["quantity"], 5);
+        assert_eq!(first["orders"][1]["retryable"], false);
+        assert_eq!(first, handle("retry-test", req.clone()).unwrap());
+        req["request_id"] = json!("r2");
+        assert!(handle("retry-test", req.clone()).is_err());
+        req["action"] = json!("advance");
+        req["time"] = json!(T + 1000);
+        let result = handle("retry-test", req).unwrap();
+        assert_eq!(result["positions"][0]["quantity"], 10);
     }
 }
