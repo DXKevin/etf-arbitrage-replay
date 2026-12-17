@@ -11,12 +11,13 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
   latestClock.current = clock;
   const [result, setResult] = useState<{date: string; time: number; rows: Row[]} | null>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let lastKey = '';
     let first = true;
-    setResult(null); setError('');
+    setResult(null); setError(''); setLoading(true);
     async function update() {
       const time = Math.floor(latestClock.current);
       const requestedUnits = latestUnits.current;
@@ -35,15 +36,15 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
           if (requestedUnits === latestUnits.current) setResult({date: data.date, time: data.time, rows: data.rows.map(({missing, ...row}) => ({...row, iopv_status: missing.length ? missing.map(m => `${m.code}: ${m.reason}`).join('；') + `（共 ${row.missing_count ?? missing.length} 项）` : row.status}))});
           // Missing market files are represented by null valuations and cell tooltips.
           setError(data.errors.filter(message => !isMissingMarketData(message)).join('；'));
-          lastKey = key;
-        } catch (e) { if (!controller.signal.aborted) setError(String(e)); }
+          lastKey = key; setLoading(false);
+        } catch (e) { if (!controller.signal.aborted) { setError(String(e)); setLoading(false); } }
       }
       if (!controller.signal.aborted) timer = setTimeout(update, 250);
     }
     void update();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [date, reload, code]);
-  return { valuations: result?.date === date && result.time <= clock ? result.rows : EMPTY, error };
+  return { valuations: result?.date === date && result.time <= clock ? result.rows : EMPTY, error, loading };
 }
 
 function isMissingMarketData(message: string): boolean {

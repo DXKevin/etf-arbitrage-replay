@@ -4,9 +4,13 @@ import { show } from './real-data';
 import './intraday.css';
 type Point = { time: number; price: number | null; iopv: number | null };
 type Series = { code: string; date: string; points: Point[]; axis: { price: number; percent: number | null }[] };
-export type ChartProps = { code: string; date: string; clock: number; reload: number };
+export type ChartProps = { code: string; date: string; clock: number; reload: number; onSeek: (time: number) => void; onPause: () => void };
 const minute = (t: number) => t <= 41400000 ? (t - 34200000) / 60000 : 120 + (t - 46800000) / 60000;
-export default function IntradayChart({ code, date, clock, reload }: ChartProps) {
+export default function IntradayChart({ code, date, clock, reload, onSeek, onPause }: ChartProps) {
+  const [scrub, setScrub] = useState<number | null>(null);
+  const scrubTime = (value: number) => value < 7200 ? 34200000 + value * 1000 : 46800000 + (value - 7200) * 1000;
+  const progress = clock <= 41400000 ? (clock - 34200000) / 1000 : clock < 46800000 ? 7200 : 7200 + (clock - 46800000) / 1000;
+  const commitSeek = (value: string) => { onSeek(scrubTime(Number(value))); setScrub(null); };
   const latest = useRef(clock); latest.current = clock;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 600, height: 260 });
@@ -21,7 +25,7 @@ export default function IntradayChart({ code, date, clock, reload }: ChartProps)
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>, previous = -1;
-    setData(null); setError(''); setHover(null);
+    setData(null); setError(''); setHover(null); setScrub(null);
     async function update() {
       const time = Math.floor(latest.current / 1000) * 1000;
       if (time !== previous) {
@@ -55,7 +59,7 @@ export default function IntradayChart({ code, date, clock, reload }: ChartProps)
   };
   const active = hover == null ? points.at(-1) : points.reduce<Point | undefined>((best, p) => !best || Math.abs(x(p.time) - hover) < Math.abs(x(best.time) - hover) ? p : best, undefined);
   return <div className="intraday">
-    <div className="intraday-legend"><b>{code}</b><span className="price-line">分时 {show(active?.price, 4)}</span><span className="iopv-line">IOPV {show(active?.iopv, 4)}</span><time>{active ? clockText(active.time) : date}</time></div>
+    <div className="intraday-legend"><b>{code}</b><span className="price-line">分时 {show(active?.price, 4)}</span><span className="iopv-line">IOPV {show(active?.iopv, 4)}</span><time>{scrub != null ? clockText(scrubTime(scrub)) : active ? clockText(active.time) : date}</time></div>
     {error && <div className="reference-error" role="alert">{error}</div>}
     <div className="intraday-plot" ref={host}><svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${code} 分时价格与 IOPV`} onPointerMove={e => setHover(e.clientX - e.currentTarget.getBoundingClientRect().left)} onPointerLeave={() => setHover(null)}>
       {[0, 1, 2, 3, 4].map(i => { const tick = axis[i], v = tick?.price ?? i / 4; const percent = tick?.percent; const color = percent == null || Math.abs(percent) < 1e-8 ? 'chart-neutral' : percent > 0 ? 'chart-up' : 'chart-down'; return <g key={i}><line className={i === 2 ? 'chart-baseline' : 'chart-grid'} x1={left} x2={right} y1={y(v)} y2={y(v)}/><text className={color} x={left - 8} y={y(v) + 4} textAnchor="end">{tick ? v.toFixed(4) : '—'}</text><text className={color} x={right + 8} y={y(v) + 4}>{percent == null ? '—' : (percent > 1e-8 ? '+' : '') + (Math.abs(percent) < 1e-8 ? 0 : percent).toFixed(2) + '%'}</text></g>; })}
@@ -64,5 +68,7 @@ export default function IntradayChart({ code, date, clock, reload }: ChartProps)
       {active && <g>{hover != null && <line className="chart-cursor" x1={x(active.time)} x2={x(active.time)} y1={top} y2={bottom}/>} {(['price', 'iopv'] as const).map(key => active[key] != null && <circle key={key} className={`dot-${key}`} cx={x(active.time)} cy={y(active[key])} r="3"/>)}</g>}
       {!values.length && <text x={(left + right) / 2} y={(top + bottom) / 2} textAnchor="middle">{data ? '暂无分时数据' : '加载中'}</text>}
     </svg></div>
+    <div className="intraday-seek"><input type="range" aria-label="分时回放进度" aria-valuetext={clockText(scrub == null ? clock : scrubTime(scrub))} min="0" max="14400" step="1" value={scrub ?? Math.max(0, Math.min(14400, progress))}
+      onPointerDown={onPause} onChange={e => setScrub(Number(e.target.value))} onPointerUp={e => commitSeek(e.currentTarget.value)} onPointerCancel={() => setScrub(null)} onKeyDown={onPause} onKeyUp={e => commitSeek(e.currentTarget.value)} onBlur={e => { if (scrub != null) commitSeek(e.currentTarget.value); }}/></div>
   </div>;
 }
