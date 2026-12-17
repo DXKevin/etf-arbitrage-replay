@@ -3,9 +3,10 @@ import { show, type Row } from './real-data';
 import EtfDetailsDialog from './EtfDetailsDialog';
 import { useVolumeReference } from './useVolumeReference';
 import { useIopv } from './useIopv';
+import ExecutionQuotes from './ExecutionQuotes';
 
-export default function RealTradePanel({ code, date, name, pcf, current, clock, reload }: {
-  code: string; date: string; name: string; pcf?: Row; current?: Row; clock: number; reload: number;
+export default function RealTradePanel({ code, date, name, pcf, clock, reload }: {
+  code: string; date: string; name: string; pcf?: Row; clock: number; reload: number;
 }) {
   const [direction, setDirection] = useState('申购');
   const [units, setUnits] = useState(1);
@@ -46,13 +47,14 @@ export default function RealTradePanel({ code, date, name, pcf, current, clock, 
       <div className="estimate"><div><span>预期利润（未扣费用）</span><strong aria-busy={estimatePending}
         className={typeof profit === 'number' ? profit > 0 ? 'profit-gain' : profit < 0 ? 'profit-loss' : undefined : undefined}
         title={estimatePending ? '正在更新' : profit == null ? String(valuation?.iopv_status === 'ok' ? '缺少对应方向 ETF 盘口' : valuation?.iopv_status ?? '加载中') : undefined}>{show(profit, 2)}</strong></div>
-        <dl><div><dt>ETF 买一 / 卖一</dt><dd>{show(current?.bid_price_1)} / {show(current?.offer_price_1)}</dd></div>
+        <dl>
           <div><dt>申赎篮子估值</dt><dd aria-busy={estimatePending}>{show(valuation?.order_basket_value, 2)} 元</dd></div>
           <div><dt>预估现金差额 × 单位数</dt><dd aria-busy={referencePending} title={referencePending ? "正在更新现金差额" : undefined}>{show(cash)} 元</dd></div>
           <div><dt>全周期交易费用</dt><dd>待配置</dd></div>
           <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>
       </div>
-      <div className="execution-heading"><h3>人工执行</h3><span>真实回放执行待接入</span></div>
+      <div className="execution-heading"><h3>人工执行</h3><span>撮合待接入</span></div>
+      <ExecutionQuotes key={`${code}:${direction}`} code={code} direction={direction}/>
       <div className="steps">{steps.map((step, i) => <button key={step} disabled title="真实数据执行模型尚未接入"><span>0{i + 1}</span>{step}</button>)}</div>
       <div className="execution-actions"><button className="primary" disabled>启动整轮套利</button><button disabled>暂停后续步骤</button></div>
     </section>

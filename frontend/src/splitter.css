@@ -63,6 +63,11 @@
 .volume-status.near { color: #946100; background: #fff4d9; font-weight: 600; }
 .volume-status.reached { color: #ad3329; background: #ffebe8; font-weight: 600; }
 .reference-error { color: #ad3329; font-size: 11px; overflow-wrap: anywhere; }
+.execution-quotes { display: grid; gap: 5px; margin-bottom: 8px; }
+.execution-quote { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+.execution-quote > label { width: 58px; flex-shrink: 0; }
+.execution-quote select,.execution-quote input { height: 26px; padding: 3px 6px; font-size: 11px; }
+.execution-quote input { width: 110px; }
 .real-app .market-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
 .real-app .market-scroll::-webkit-scrollbar-thumb { background: #9caea3; border: 2px solid #edf1ee; border-radius: 6px; }
 .real-app .market-scroll::-webkit-scrollbar-track { background: #edf1ee; }
