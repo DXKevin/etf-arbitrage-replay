@@ -6,13 +6,13 @@
 .intraday-plot text { font-size:10px; fill:#65776f; }
 .chart-grid { stroke:#bac8c0; stroke-width:1; stroke-dasharray:3 3; }
 .chart-price,.chart-iopv { fill:none; stroke-width:1.5; stroke-linejoin:round; }
-.chart-price { stroke:#1674b8; }
-.chart-iopv { stroke:#dc8c15; }
-.price-line { color:#1674b8; }
-.iopv-line { color:#b46c00; }
+.chart-price { stroke:#000000; }
+.chart-iopv { stroke:#1674b8; }
+.price-line { color:#000000; }
+.iopv-line { color:#1674b8; }
 .chart-cursor { stroke:#85978e; stroke-dasharray:4 3; }
-.dot-price { fill:#1674b8; }
-.dot-iopv { fill:#dc8c15; }
+.dot-price { fill:#000000; }
+.dot-iopv { fill:#1674b8; }
 
 .chart-baseline { stroke:#899b90; stroke-width:1; stroke-dasharray:6 3; }
 .intraday-plot .chart-up { fill:#ce3c35; }
