@@ -40,6 +40,10 @@
 .real-app .virtual-etf-table tr.stripe { background: #f7f9f6; }
 .real-app .virtual-etf-table tr[data-etf-row]:hover { background: #edf4ee; }
 .real-app .virtual-etf-table tr.selected { background: #dcefe4; }
+.real-app .virtual-etf-table .frozen-column { position: sticky; z-index: 1; }
+.real-app .virtual-etf-table td.frozen-column { background: inherit; }
+.real-app .virtual-etf-table th.frozen-column { z-index: 3; }
+.real-app .virtual-etf-table .frozen-column:nth-child(2) { border-right: 1px solid #b9c8be; box-shadow: 3px 0 4px -3px #526259; }
 .real-app .real-depth .stacked-book { table-layout: auto; }
 .real-app .real-depth .stacked-book th { width: auto; }
 .real-app .real-depth .stacked-book td,.real-app .real-depth .stacked-book th { padding: 2px 8px; font-size: 11px; }

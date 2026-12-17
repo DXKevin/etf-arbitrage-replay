@@ -54,6 +54,8 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
     <table className="market-table virtual-etf-table" aria-rowcount={rows.length + 1} style={{ width: Math.max(totalWidth, viewportWidth) }}>
       <colgroup>{displayedWidths.map((width, i) => <col key={columns[i][0]} style={{ width }}/>)}</colgroup>
       <thead><tr aria-rowindex={1}>{columns.map(([key, label], index) => <th key={key}
+        className={index < 2 ? 'frozen-column' : undefined}
+        style={index < 2 ? { left: index === 0 ? 0 : displayedWidths[0] } : undefined}
         aria-sort={sort === key ? descending ? 'descending' : 'ascending' : 'none'}>
         <button className="column-sort" title={key.endsWith('expected_profit') ? `${label}：元 / 最小申赎单位，未扣费用` : label} onClick={() => onSort(key)}>{label}{sort === key ? descending ? ' ↓' : ' ↑' : ''}</button>
         <span className="column-resizer" role="separator" aria-label={'调整' + label + '列宽'}
@@ -88,8 +90,8 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
           aria-rowindex={start + index + 2} aria-selected={row.ts_code === selected}
           className={(row.ts_code === selected ? 'selected ' : '') + ((start + index) % 2 ? 'stripe' : '')}
           onClick={() => onSelect(String(row.ts_code))}>
-          <td><button className="symbol-button" onClick={e => { e.stopPropagation(); onSelect(String(row.ts_code)); }}>{show(row.ts_code)}</button></td>
-          <td className="fund-name" title={show(row.csname ?? row.etf_name)}>{show(row.csname ?? row.etf_name)}</td>
+          <td className="frozen-column" style={{ left: 0 }}><button className="symbol-button" onClick={e => { e.stopPropagation(); onSelect(String(row.ts_code)); }}>{show(row.ts_code)}</button></td>
+          <td className="fund-name frozen-column" style={{ left: displayedWidths[0] }} title={show(row.csname ?? row.etf_name)}>{show(row.csname ?? row.etf_name)}</td>
           {columns.slice(2).map(([key]) => <td key={key} title={key.endsWith('iopv') && row[key] == null ? String(row.iopv_status ?? '待计算') : show(row[key])}>{show(row[key], key.endsWith('iopv') ? 4 : 2)}</td>)}
         </tr>)}
         {end < rows.length && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={columns.length} style={{ height: (rows.length - end) * ROW_HEIGHT }}/></tr>}
