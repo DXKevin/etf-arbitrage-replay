@@ -28,7 +28,7 @@ export default function RealTradePanel({ code, date, name, pcf, current, clock, 
             {!r?.unlimited && r?.limit != null && <span
               className={'volume-status ' + (r?.status ?? 'unknown')}
               title={`成交量 / 上限（估算），预警阈值 ${show(reference?.warning_threshold_percent)}%`}
-            >（{r.comparison_percent == null ? '—' : show(r.comparison_percent, 1) + '%'} <small>估</small>）</span>}
+            >（{r.comparison_percent == null ? '—' : show(r.comparison_percent, 1) + '%'}）</span>}
           </div>
         )}</div>
         {referenceError && <div role="alert" className="reference-error">{referenceError}</div>}

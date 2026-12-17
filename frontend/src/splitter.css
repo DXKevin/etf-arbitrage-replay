@@ -47,8 +47,8 @@
 .stacked-book .book-midpoint { background: #e6f3ed; font-weight: 600; }
 .instrument-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; margin-left: auto; }
 .volume-reference { padding: 0; }
-.quota-limits { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11px; }
-.quota-limit { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.quota-limits { display: grid; grid-template-columns: max-content max-content max-content; gap: 3px 6px; font-size: 11px; }
+.quota-limit { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; white-space: nowrap; }
 .quota-limit strong { font-variant-numeric: tabular-nums; }
 .quota-limit small { font-size: 10px; font-weight: normal; }
 .volume-status { padding: 2px 4px; border-radius: 2px; font-variant-numeric: tabular-nums; }
