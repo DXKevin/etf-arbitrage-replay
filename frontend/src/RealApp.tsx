@@ -104,6 +104,7 @@ export default function RealApp() {
   }, [sort]);
   return <div className="shell real-app">
     <main>
+      <header className="workspace-topbar"><strong>ETF 套利回放</strong></header>
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
       {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}
       <div className="console-grid">

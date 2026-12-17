@@ -51,3 +51,16 @@
   .real-app .detail-area { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr); }
   .real-app .real-trade, .real-app .real-depth { max-height: none; }
 }
+
+.real-app .workspace-topbar {
+  flex: none;
+  height: 30px;
+  margin: -6px -8px 6px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  background: #123c30;
+  color: #fff;
+  border-bottom: 2px solid #168566;
+}
+.real-app .workspace-topbar strong { font-size: 12px; font-weight: 600; letter-spacing: .5px; }
