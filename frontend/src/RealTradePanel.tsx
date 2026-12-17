@@ -5,11 +5,12 @@ import { useVolumeReference } from './useVolumeReference';
 import { useIopv } from './useIopv';
 import ExecutionQuotes, { type QuoteSettings } from './ExecutionQuotes';
 import ExecutionRecords from './ExecutionRecords';
+import type { ChartProps } from './IntradayChart';
 import type { Execution } from './useExecution';
 
-export default function RealTradePanel({ code, date, name, pcf, clock, reload, execution, onSeek, onPause }: {
-  code: string; date: string; name: string; pcf?: Row; clock: number; reload: number; execution: Execution; onSeek: (time: number) => void; onPause: () => void;
-}) {
+export default function RealTradePanel({ code, date, name, pcf, clock, reload, execution, ...playback }: {
+  code: string; date: string; name: string; pcf?: Row; clock: number; reload: number; execution: Execution;
+} & ChartProps) {
   const [direction, setDirection] = useState('申购');
   const [units, setUnits] = useState(1);
   const [quotes, setQuotes] = useState<QuoteSettings | null>(null);
@@ -63,6 +64,6 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
           onClick={() => quotes && void execution.submit(code, units, direction, asset, quotes[asset])}><span>0{i + 1}</span>{step}</button>;
       })}</div>
     </section>
-    <ExecutionRecords execution={execution} code={code} date={date} clock={clock} reload={reload} onSeek={onSeek} onPause={onPause}/>
+    <ExecutionRecords execution={execution} code={code} date={date} clock={clock} reload={reload} {...playback}/>
   </>;
 }

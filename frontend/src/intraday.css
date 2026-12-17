@@ -19,7 +19,13 @@
 .intraday-plot .chart-down { fill:#00865c; }
 .intraday-plot .chart-neutral { fill:#526259; }
 
-.intraday-seek { flex:none; margin:0 58px 7px; height:18px; display:flex; align-items:center; }
+.intraday-player { flex:none; display:grid; grid-template-columns:58px minmax(0,1fr) 58px; align-items:center; padding:3px 0 8px; }
+.intraday-seek { height:24px; display:flex; align-items:center; }
+.intraday-player .chart-play { justify-self:center; width:28px; height:26px; padding:0; }
+.intraday-player .chart-speed { justify-self:center; width:50px; height:26px; padding:2px; font-size:11px; }
+.intraday-date { margin-left:auto; display:flex; align-items:center; gap:8px; }
+.intraday-date input { padding:2px 4px; width:116px; font-size:11px; }
+.intraday-legend { flex-wrap:wrap; row-gap:5px; }
 .intraday-seek input { appearance:none; width:100%; margin:0; padding:0; height:4px; border:0; background:#ccd9d1; border-radius:2px; cursor:pointer; }
 .intraday-seek input::-webkit-slider-thumb { appearance:none; width:16px; height:16px; background:#087a54; border:2px solid white; border-radius:50%; box-shadow:0 0 0 1px #087a54; }
 .intraday-seek input::-moz-range-thumb { width:12px; height:12px; background:#087a54; border:2px solid white; border-radius:50%; }
