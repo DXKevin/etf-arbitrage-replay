@@ -45,8 +45,9 @@
 .real-app .real-depth .stacked-book td,.real-app .real-depth .stacked-book th { padding: 2px 8px; font-size: 11px; }
 .real-app .real-depth .stacked-book td:first-child,.real-app .real-depth .stacked-book th:first-child { text-align: left; }
 .stacked-book .book-midpoint { background: #e6f3ed; font-weight: 600; }
-.volume-reference { padding: 8px 0; border-bottom: 1px solid #dce2de; }
-.quota-limits { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; font-size: 11px; }
+.instrument-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; margin-left: auto; }
+.volume-reference { padding: 0; }
+.quota-limits { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11px; }
 .quota-limit { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .quota-limit strong { font-variant-numeric: tabular-nums; }
 .quota-limit small { font-size: 10px; font-weight: normal; }

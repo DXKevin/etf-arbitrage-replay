@@ -19,10 +19,7 @@ export default function RealTradePanel({ code, date, name, pcf, current, clock, 
     {detailsOpen && <EtfDetailsDialog code={code} date={date} onClose={() => setDetailsOpen(false)}/>}
     <section className="panel trade real-trade">
       <div className="instrument"><div><span className="eyebrow">当前交易标的</span><h2>{name} <small>{code}</small></h2></div>
-        <button className="detail-link" onClick={() => setDetailsOpen(true)}>ETF 详情</button>
-      </div>
-      <div className="direction"><button className={direction === '申购' ? 'chosen' : ''} onClick={() => setDirection('申购')}>溢价申购套利</button><button className={direction === '赎回' ? 'chosen blue' : ''} onClick={() => setDirection('赎回')}>折价赎回套利</button></div>
-      <div className="configuration"><div><label>最小申赎单位</label><b>{show(unit)} <small>份</small></b></div><div><label>本次 ETF 数量</label><b>{show(quantity)} <small>份</small></b></div><div><label htmlFor="real-units">申赎单位数</label><input id="real-units" type="number" min="1" step="1" value={units} onChange={e => setUnits(Math.max(1, Math.floor(+e.target.value) || 1))}/></div></div>
+        <div className="instrument-actions"><button className="detail-link" onClick={() => setDetailsOpen(true)}>ETF 详情</button>
       <section className="volume-reference" aria-label="成交量参考预警（估算）">
         <div className="quota-limits">{[reference?.creation, reference?.redemption].map((r, i) =>
           <div className="quota-limit" key={i}>
@@ -31,11 +28,15 @@ export default function RealTradePanel({ code, date, name, pcf, current, clock, 
             {!r?.unlimited && r?.limit != null && <span
               className={'volume-status ' + (r?.status ?? 'unknown')}
               title={`成交量 / 上限（估算），预警阈值 ${show(reference?.warning_threshold_percent)}%`}
-            >{r.comparison_percent == null ? '—' : show(r.comparison_percent, 1) + '%'} <small>估</small></span>}
+            >（{r.comparison_percent == null ? '—' : show(r.comparison_percent, 1) + '%'} <small>估</small>）</span>}
           </div>
         )}</div>
         {referenceError && <div role="alert" className="reference-error">{referenceError}</div>}
       </section>
+        </div>
+      </div>
+      <div className="direction"><button className={direction === '申购' ? 'chosen' : ''} onClick={() => setDirection('申购')}>溢价申购套利</button><button className={direction === '赎回' ? 'chosen blue' : ''} onClick={() => setDirection('赎回')}>折价赎回套利</button></div>
+      <div className="configuration"><div><label>最小申赎单位</label><b>{show(unit)} <small>份</small></b></div><div><label>本次 ETF 数量</label><b>{show(quantity)} <small>份</small></b></div><div><label htmlFor="real-units">申赎单位数</label><input id="real-units" type="number" min="1" step="1" value={units} onChange={e => setUnits(Math.max(1, Math.floor(+e.target.value) || 1))}/></div></div>
       <div className="estimate"><div><span>预计净收益</span><strong>待计算</strong><span>等待成分股行情与申赎估值</span></div>
         <dl><div><dt>ETF 买一 / 卖一</dt><dd>{show(current?.bid_price_1)} / {show(current?.offer_price_1)}</dd></div>
           <div><dt>{direction === '申购' ? '股票篮子买入成本' : '股票篮子卖出收入'}</dt><dd>待计算</dd></div>
