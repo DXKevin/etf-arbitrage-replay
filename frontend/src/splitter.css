@@ -22,7 +22,7 @@
 .real-app .detail-container { min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; }
 .real-app .detail-container > .detail-area { height: 100%; }
 .real-app .market-scroll { overflow-x: auto; overflow-y: auto; scrollbar-width: auto; scrollbar-color: #9caea3 #edf1ee; }
-.real-app .market-table { min-width: 1100px; width: 100%; table-layout: fixed; }
+.real-app .market-table { min-width: 1540px; width: 100%; table-layout: fixed; }
 .real-app .market-table td { overflow: hidden; text-overflow: ellipsis; }
 .real-app .market-table th:nth-child(2) { width: 190px; }
 .real-app .virtual-etf-table th { height: 28px; }

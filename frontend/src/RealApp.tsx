@@ -40,7 +40,7 @@ export default function RealApp() {
         if (controller.signal.aborted) return;
         rows = rows.filter(row => Number.isFinite(snapshotMillis(row)));
         rows.sort((a, b) => snapshotMillis(a) - snapshotMillis(b) || Number(a.source_row_no ?? a.record_no ?? 0) - Number(b.source_row_no ?? b.record_no ?? 0));
-        setDepth(rows); setDepthStatus(rows.length ? rows.length + ' 条快照' : '该日期 / 标的无 L2 记录');
+        setDepth(rows); setDepthStatus(rows.length ? '' : '该日期 / 标的无 L2 记录');
       }).catch(e => { if (!controller.signal.aborted) setDepthStatus(String(e)); });
     return () => controller.abort();
   }, [selected, date, reload]);
@@ -92,10 +92,10 @@ export default function RealApp() {
         <section className="panel market-panel"><div className="market-toolbar"><h2>ETF 行情</h2><input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span></div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}/></section>
         <PanelDivider/>
         <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} current={current}/>
-          <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div><div className="depth-controls"><span>{depthStatus}</span></div>
+          <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div>{depthStatus && <div className="depth-controls"><span>{depthStatus}</span></div>}
 
-          <div className="real-book-meta">{current ? snapshotTime(current) : depth.length ? '当前时刻尚无快照' : '尚无盘口'} · 最新价 {show(current?.last_px)} · IOPV {show(current?.iopv ?? current?.real_time_nav)}</div>
-          <table className="real-book stacked-book"><thead><tr><th>档位</th><th>价格</th><th>数量</th></tr></thead><tbody>{[10,9,8,7,6,5,4,3,2,1].map(n => <tr key={'ask'+n}><td>卖 {n}</td><td className="negative">{show(current?.['offer_price_'+n])}</td><td>{show(current?.[(market==='sh'?'offer_order_qty_':'offer_qty_')+n])}</td></tr>)}<tr className="book-midpoint"><td>最新</td><td>{show(current?.last_px)}</td><td>IOPV {show(current?.iopv ?? current?.real_time_nav)}</td></tr>{[1,2,3,4,5,6,7,8,9,10].map(n => <tr key={'bid'+n}><td>买 {n}</td><td className="positive">{show(current?.['bid_price_'+n])}</td><td>{show(current?.[(market==='sh'?'bid_order_qty_':'bid_qty_')+n])}</td></tr>)}</tbody></table>
+          <div className="real-book-meta">{current ? snapshotTime(current) : depth.length ? '当前时刻尚无快照' : '尚无盘口'}</div>
+          <table className="real-book stacked-book"><thead><tr><th>档位</th><th>价格</th><th>数量</th></tr></thead><tbody>{[10,9,8,7,6,5,4,3,2,1].map(n => <tr key={'ask'+n}><td>卖 {n}</td><td className="negative">{show(current?.['offer_price_'+n])}</td><td>{show(current?.[(market==='sh'?'offer_order_qty_':'offer_qty_')+n])}</td></tr>)}<tr className="book-midpoint"><td>最新</td><td>{show(current?.last_px)}</td><td></td></tr>{[1,2,3,4,5,6,7,8,9,10].map(n => <tr key={'bid'+n}><td>买 {n}</td><td className="positive">{show(current?.['bid_price_'+n])}</td><td>{show(current?.[(market==='sh'?'bid_order_qty_':'bid_qty_')+n])}</td></tr>)}</tbody></table>
           </section>
         </div></div>
       </div>
