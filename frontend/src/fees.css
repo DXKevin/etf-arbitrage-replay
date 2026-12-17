@@ -1,0 +1,14 @@
+.fee-dialog { width:490px; max-width:calc(100vw - 32px); max-height:90dvh; padding:0; border:1px solid #c7d4cc; border-radius:4px; color:#17211d; }
+.fee-dialog::backdrop { background:rgb(15 30 22 / 28%); }
+.fee-heading { display:flex; justify-content:space-between; align-items:center; padding:8px 12px; border-bottom:1px solid #dce2de; }
+.fee-heading button,.fee-actions button { padding:4px 9px; font-size:12px; }
+.fee-fields { padding:10px 12px; display:grid; gap:8px; }
+.fee-fields label { display:grid; grid-template-columns:1fr 110px 112px; align-items:center; gap:8px; font-size:12px; }
+.fee-fields input,.fee-fields select { width:100%; padding:4px 6px; }
+.fee-basis { margin:0 12px 10px; font-size:11px; color:#526259; line-height:1.7; }
+.fee-breakdown { padding:10px 12px; border-top:1px solid #dce2de; font-size:12px; }
+.fee-breakdown > div { display:flex; justify-content:space-between; padding-top:7px; }
+.fee-breakdown b { font-variant-numeric:tabular-nums; }
+.fee-total { border-top:1px solid #dce2de; margin-top:8px; }
+.fee-actions { display:flex; justify-content:flex-end; gap:8px; padding:8px 12px; border-top:1px solid #dce2de; }
+.real-trade .fee-setting-link { padding:0 4px; margin-left:5px; border:0; background:transparent; color:#087a54; font-size:11px; }

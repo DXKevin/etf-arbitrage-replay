@@ -4,7 +4,8 @@ import type { Row } from './real-data';
 type Response = { date: string; time: number; rows: (Omit<Row, 'missing'> & { missing: {code: string; reason: string}[] })[]; errors: string[] };
 const EMPTY: Row[] = [];
 
-export function useIopv(date: string, clock: number, reload: number, code?: string, units = 1) {
+export function useIopv(date: string, clock: number, reload: number, code?: string, units = 1, fees = '') {
+  const latestFees = useRef(fees); latestFees.current = fees;
   const latestUnits = useRef(units);
   latestUnits.current = units;
   const latestClock = useRef(clock);
@@ -21,10 +22,12 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
     async function update() {
       const time = Math.floor(latestClock.current);
       const requestedUnits = latestUnits.current;
-      const key = `${time}/${requestedUnits}`;
+      const requestedFees = latestFees.current;
+      const key = `${time}/${requestedUnits}/${requestedFees}`;
       if (key !== lastKey) {
         try {
           const params = new URLSearchParams({date, time: String(time)});
+          if (requestedFees) params.set("fees", requestedFees);
           if (code) { params.set('code', code); params.set('units', String(requestedUnits)); }
           if (first && reload > 0 && !code) params.set('refresh', '1');
           first = false;
@@ -33,7 +36,7 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
           if (!response.ok) throw new Error(body.error || response.statusText);
           if (controller.signal.aborted) return;
           const data = body as Response;
-          if (requestedUnits === latestUnits.current) setResult({date: data.date, time: data.time, rows: data.rows.map(({missing, ...row}) => ({...row, iopv_status: missing.length ? missing.map(m => `${m.code}: ${m.reason}`).join('；') + `（共 ${row.missing_count ?? missing.length} 项）` : row.status}))});
+          if (requestedUnits === latestUnits.current && requestedFees === latestFees.current) setResult({date: data.date, time: data.time, rows: data.rows.map(({missing, ...row}) => ({...row, iopv_status: missing.length ? missing.map(m => `${m.code}: ${m.reason}`).join('；') + `（共 ${row.missing_count ?? missing.length} 项）` : row.status}))});
           // Missing market files are represented by null valuations and cell tooltips.
           setError(data.errors.filter(message => !isMissingMarketData(message)).join('；'));
           lastKey = key; setLoading(false);

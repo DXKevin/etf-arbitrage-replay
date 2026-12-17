@@ -61,6 +61,9 @@ pub async fn query(
                     rows.retain(|row| row["ts_code"].as_str() == Some(code.as_str()));
                     for row in rows {
                         add_order_totals(row, units);
+                        if let Some(config) = params.get("fees") {
+                            super::fees::apply(row, config)?;
+                        }
                     }
                 }
                 if params.get("details").is_none_or(|v| v != "1") {
@@ -707,11 +710,12 @@ impl Day {
         let rows: Vec<_> = self.funds.iter().map(|f| {
             let mut missing = vec![];
             let mut value = 0.;
+            let mut physical = Some(0.);
             for r in &f.basket {
                 let code = text(r,"con_code");
                 match component(r, prices.get(code).copied().flatten()) {
-                    Ok(v) => value += v,
-                    Err(reason) => missing.push(json!({"code":code,"reason":reason})),
+                    Ok(v) => { value += v; if !text(r,"sub_flag").ends_with("必须") { physical = physical.map(|p| p + v); } },
+                    Err(reason) => { if !text(r,"sub_flag").ends_with("必须") { physical = None; } missing.push(json!({"code":code,"reason":reason})); },
                 }
             }
             let iopv = if missing.is_empty() && !f.basket.is_empty() { f.units.zip(f.cash).map(|(u,c)| (value+c)/u) } else { None };
@@ -727,7 +731,7 @@ impl Day {
                 "premium_expected_profit":premium,"discount_expected_profit":discount,
                 "adjusted_premium_expected_profit":adjusted_premium,"adjusted_discount_expected_profit":adjusted_discount,
                 "bid_price_1":quote.and_then(|q|q.bid),"offer_price_1":quote.and_then(|q|q.ask),
-                "creation_redemption_unit":f.units,
+                "creation_redemption_unit":f.units,"physical_basket_value":if f.basket.is_empty(){None}else{physical},
                 "basket_value":if iopv.is_some(){Some(value)}else{None},"missing":missing,"status":if f.basket.is_empty(){"缺少当日篮子"}else if f.units.is_none()||f.cash.is_none(){"缺少申赎单位或现金差额"}else if iopv.is_none(){"缺少成分估值"}else{"ok"}})
         }).collect();
         json!({"date":date,"time":clock,"rows":rows,"errors":self.errors})
@@ -943,6 +947,7 @@ mod tests {
         );
         let result = day.calculate("2025-11-13", 0);
         let row = &result["rows"][0];
+        assert_eq!(row["physical_basket_value"], 200.);
         assert_eq!(row["calculated_cash_component"], -10.);
         assert_eq!(
             row["premarket_cash_component"],

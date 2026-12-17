@@ -8,6 +8,7 @@ use quantstone_sdk::{QuantStoneClient, ReadOptions};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 mod execution;
+mod fees;
 mod iopv;
 mod load_progress;
 mod volume_reference;
