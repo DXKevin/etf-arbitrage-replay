@@ -3,11 +3,17 @@ use axum::{
     Json,
     extract::{Query, State},
 };
-use quantstone_sdk::{QuantStoneClient, ReadOptions};
+use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder};
+use quantstone_sdk::{DownloadOptions, QuantStoneClient, ReadOptions};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, OnceLock},
+    fs::File,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 type Slot = Arc<OnceLock<Result<Day, String>>>;
@@ -76,7 +82,30 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or("")
 }
 
-// Project Arrow batches before JSON conversion; never send stock ticks to the browser.
+// Download to disk and project before decoding: no whole-day Arrow table in memory.
+struct TemporaryParquet(PathBuf);
+impl TemporaryParquet {
+    fn new() -> Result<Self, String> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "etf-iopv-{}-{}-{}.parquet",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        File::create_new(&path).map_err(|e| e.to_string())?;
+        Ok(Self(path))
+    }
+}
+impl Drop for TemporaryParquet {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn visit(
     client: &QuantStoneClient,
     dataset: &str,
@@ -100,17 +129,44 @@ fn visit_options(
     fields: &[&str],
     mut consume: impl FnMut(Value),
 ) -> Result<(), String> {
-    let table = client
-        .read(dataset, options)
+    let temp = TemporaryParquet::new()?;
+    client
+        .download(
+            dataset,
+            &temp.0,
+            &DownloadOptions {
+                read: options.clone(),
+                ..Default::default()
+            },
+        )
         .map_err(|e| format!("{dataset}: {e}"))?;
-    for batch in table.batches() {
-        let indices: Vec<_> = fields
-            .iter()
-            .filter_map(|f| batch.schema().index_of(f).ok())
-            .collect();
-        let projected = batch.project(&indices).map_err(|e| e.to_string())?;
+    visit_parquet(
+        File::open(&temp.0).map_err(|e| e.to_string())?,
+        fields,
+        &mut consume,
+    )
+}
+
+fn visit_parquet(
+    file: File,
+    fields: &[&str],
+    mut consume: impl FnMut(Value),
+) -> Result<(), String> {
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(|e| e.to_string())?;
+    let indices = fields
+        .iter()
+        .filter_map(|f| builder.schema().index_of(f).ok())
+        .collect::<Vec<_>>();
+    let projection = ProjectionMask::roots(builder.parquet_schema(), indices);
+    let reader = builder
+        .with_projection(projection)
+        .with_batch_size(8192)
+        .build()
+        .map_err(|e| e.to_string())?;
+    for batch in reader {
+        let batch = batch.map_err(|e| e.to_string())?;
         let mut writer = arrow_json::ArrayWriter::new(Vec::new());
-        writer.write(&projected).map_err(|e| e.to_string())?;
+        writer.write(&batch).map_err(|e| e.to_string())?;
         writer.finish().map_err(|e| e.to_string())?;
         let rows: Vec<Value> =
             serde_json::from_slice(&writer.into_inner()).map_err(|e| e.to_string())?;
@@ -443,6 +499,43 @@ fn component(row: &Value, price: Option<f64>) -> Result<f64, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parquet_reader_projects_columns_across_batches_and_removes_temporary_file() {
+        use arrow_array::{Int64Array, RecordBatch, StringArray};
+        use arrow_schema::{DataType, Field, Schema};
+        use parquet::arrow::ArrowWriter;
+        let temp = TemporaryParquet::new().unwrap();
+        let path = temp.0.clone();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("price", DataType::Int64, false),
+            Field::new("unused_depth", DataType::Utf8, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from_iter_values(0..20_000)),
+                Arc::new(StringArray::from(vec!["unused"; 20_000])),
+            ],
+        )
+        .unwrap();
+        let mut writer = ArrowWriter::try_new(File::create(&path).unwrap(), schema, None).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        let mut count = 0;
+        visit_parquet(
+            File::open(&path).unwrap(),
+            &["price", "absent_optional_field"],
+            |row| {
+                assert_eq!(row.as_object().unwrap().len(), 1);
+                assert_eq!(row["price"], count);
+                count += 1;
+            },
+        )
+        .unwrap();
+        assert_eq!(count, 20_000);
+        drop(temp);
+        assert!(!path.exists());
+    }
     #[test]
     fn suspended_reference_uses_current_adjustment_basis() {
         assert_eq!(adjusted_reference(20., 1., 2.), Some(10.));

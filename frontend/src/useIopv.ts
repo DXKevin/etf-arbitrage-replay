@@ -28,7 +28,8 @@ export function useIopv(date: string, clock: number, reload: number) {
           if (controller.signal.aborted) return;
           const data = body as Response;
           setResult({date: data.date, time: data.time, rows: data.rows.map(({missing, ...row}) => ({...row, iopv_status: missing.length ? missing.map(m => `${m.code}: ${m.reason}`).join('；') + `（共 ${row.missing_count ?? missing.length} 项）` : row.status}))});
-          setError(data.errors.join('；'));
+          // Missing market files are represented by null valuations and cell tooltips.
+          setError(data.errors.filter(message => !isMissingMarketData(message)).join('；'));
           lastTime = time;
         } catch (e) { if (!controller.signal.aborted) setError(String(e)); }
       }
@@ -38,4 +39,8 @@ export function useIopv(date: string, clock: number, reload: number) {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [date, reload]);
   return { valuations: result?.date === date && result.time <= clock ? result.rows : EMPTY, error };
+}
+
+function isMissingMarketData(message: string): boolean {
+  return message.startsWith('zhongtai.cn.stock.l2_depth.') && /尚无已发布数据|文件缺失|文件不存在|No such file or directory/.test(message);
 }
