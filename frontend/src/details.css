@@ -1,14 +1,37 @@
 .detail-link { color: #087a54; border: 1px solid #bbd6c8; padding: 5px 8px; border-radius: 3px; font-size: 11px; text-decoration: none; white-space: nowrap; }
 .detail-link:hover { background: #e6f3ed; }
-.etf-dialog { width: min(940px, calc(100vw - 32px)); max-width: none; max-height: 82dvh; margin: auto; padding: 0; border: 1px solid #b9c9bf; border-radius: 6px; background: #f3f5f2; color: #17211d; box-shadow: 0 16px 60px #10241c40; overflow: hidden; }
+.etf-dialog { width: min(1440px, calc(100vw - 48px)); height: 92dvh; max-width: none; max-height: 92dvh; margin: auto; padding: 0; border: 1px solid #b9c9bf; border-radius: 6px; background: #f3f5f2; color: #17211d; box-shadow: 0 16px 60px #10241c40; overflow: hidden; }
 .etf-dialog[open] { display: flex; flex-direction: column; }
 .etf-dialog::backdrop { background: #10241c45; }
 .etf-dialog-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: white; border-bottom: 1px solid #dce2de; flex: none; }
 .etf-dialog-bar button { padding: 4px 9px; font-size: 12px; }
-.etf-dialog-content { overflow: auto; min-height: 0; }
-.etf-dialog .etf-details { padding: 12px; }
-.etf-dialog .etf-details .pcf-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.etf-dialog .etf-details .real-basket .table-scroll { max-height: 280px; min-height: 160px; }
+.etf-dialog-content { flex: 1; overflow: hidden; min-height: 0; }
+.etf-dialog .etf-details { padding: 8px; height: 100%; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.etf-dialog .etf-details > header { margin: 0; flex: none; }
+.etf-dialog .etf-details h1 { margin: 3px 0; font-size: 15px; }
+.etf-dialog .etf-details > .clockbar { padding: 5px 8px; margin: 0; flex: none; }
+.etf-dialog .etf-details > .panel:not(.real-basket) { flex: none; }
+.etf-dialog .etf-details .panel-heading { padding: 5px 8px; }
+.etf-dialog .etf-details .pcf-fields { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 0 14px; padding: 4px 8px; }
+.etf-dialog .etf-details .pcf-fields div { margin: 0; padding: 5px 0; min-width: 0; font-size: 11px; line-height: 16px; }
+.etf-dialog .pcf-fields dt { white-space: nowrap; }
+.etf-dialog .pcf-fields dd { overflow-wrap: anywhere; text-align: right; }
+.etf-dialog .etf-details .real-basket { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; }
+.etf-dialog .real-basket .records-header { flex: none; }
+.etf-dialog .etf-details .real-basket .table-scroll { flex: 1; max-height: none; min-height: 0; overflow: auto; }
+.etf-dialog .real-basket table { border-collapse: separate; border-spacing: 0; }
+.etf-dialog .real-basket thead { position: sticky; top: 0; z-index: 1; }
+.etf-dialog .real-basket .model-note { flex: none; padding: 4px 8px; }
+.etf-dialog .data-error { max-height: 65px; overflow: auto; flex: none; margin: 0; }
+@media(max-width:1000px) {
+  .etf-dialog .etf-details .pcf-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media(max-width:650px) {
+  .etf-dialog { width: calc(100vw - 16px); height: 95dvh; max-height: 95dvh; }
+  .etf-dialog .etf-details .pcf-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .etf-dialog .etf-details > .panel:not(.real-basket) { max-height: 30dvh; overflow: auto; }
+  .etf-dialog .real-data-note { display: none; }
+}
 .real-app .detail-area { display: grid; grid-template-columns: minmax(0,1fr) 280px; gap: 8px; align-content: start; }
 .real-trade { grid-column: 1; grid-row: 1; min-width: 0; }
 .real-trade .instrument { align-items: flex-start; gap: 8px; flex-wrap: wrap; }
