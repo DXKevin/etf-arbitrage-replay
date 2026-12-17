@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { show, type Row } from './real-data';
 import EtfDetailsDialog from './EtfDetailsDialog';
 import { useVolumeReference } from './useVolumeReference';
+import { useIopv } from './useIopv';
 
 export default function RealTradePanel({ code, date, name, pcf, current, clock, reload }: {
   code: string; date: string; name: string; pcf?: Row; current?: Row; clock: number; reload: number;
@@ -11,6 +12,10 @@ export default function RealTradePanel({ code, date, name, pcf, current, clock, 
   const [tab, setTab] = useState('套利周期');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const { data: reference, pending: referencePending, error: referenceError } = useVolumeReference(code, date, clock, units, reload);
+  const { valuations, error: valuationError } = useIopv(date, clock, reload, code, units);
+  const valuation = valuations.find(row => row.ts_code === code);
+  const profit = valuation?.[direction === '申购' ? 'order_premium_profit' : 'order_discount_profit'];
+  const estimatePending = valuation?.order_units !== units;
   const unit = typeof pcf?.creation_redemption_unit === 'number' ? pcf.creation_redemption_unit : null;
   const quantity = reference?.quantity;
   const cash = reference?.cash;
@@ -37,9 +42,12 @@ export default function RealTradePanel({ code, date, name, pcf, current, clock, 
       </div>
       <div className="direction"><button className={direction === '申购' ? 'chosen' : ''} onClick={() => setDirection('申购')}>溢价申购套利</button><button className={direction === '赎回' ? 'chosen blue' : ''} onClick={() => setDirection('赎回')}>折价赎回套利</button></div>
       <div className="configuration"><div><label>最小申赎单位</label><b>{show(unit)} <small>份</small></b></div><div><label>本次 ETF 数量</label><b aria-busy={referencePending} title={referencePending ? "正在更新数量" : undefined}>{show(quantity)} <small>份</small></b></div><div><label htmlFor="real-units">申赎单位数</label><input id="real-units" type="number" min="1" step="1" value={units} onChange={e => setUnits(Math.max(1, Math.floor(+e.target.value) || 1))}/></div></div>
-      <div className="estimate"><div><span>预计净收益</span><strong>待计算</strong><span>等待成分股行情与申赎估值</span></div>
+      {valuationError && <div role="alert" className="reference-error">{valuationError}</div>}
+      <div className="estimate"><div><span>预期利润（未扣费用）</span><strong aria-busy={estimatePending}
+        className={typeof profit === 'number' ? profit > 0 ? 'profit-gain' : profit < 0 ? 'profit-loss' : undefined : undefined}
+        title={estimatePending ? '正在更新' : profit == null ? String(valuation?.iopv_status === 'ok' ? '缺少对应方向 ETF 盘口' : valuation?.iopv_status ?? '加载中') : undefined}>{show(profit, 2)}</strong></div>
         <dl><div><dt>ETF 买一 / 卖一</dt><dd>{show(current?.bid_price_1)} / {show(current?.offer_price_1)}</dd></div>
-          <div><dt>{direction === '申购' ? '股票篮子买入成本' : '股票篮子卖出收入'}</dt><dd>待计算</dd></div>
+          <div><dt>申赎篮子估值</dt><dd aria-busy={estimatePending}>{show(valuation?.order_basket_value, 2)} 元</dd></div>
           <div><dt>预估现金差额 × 单位数</dt><dd aria-busy={referencePending} title={referencePending ? "正在更新现金差额" : undefined}>{show(cash)} 元</dd></div>
           <div><dt>全周期交易费用</dt><dd>待配置</dd></div>
           <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>

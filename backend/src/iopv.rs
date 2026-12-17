@@ -46,6 +46,18 @@ pub async fn query(
         match slot.get_or_init(|| Day::load(&base, date)) {
             Ok(day) => {
                 let mut result = day.calculate(date, clock);
+                if let Some(code) = params.get("code") {
+                    let units = params
+                        .get("units")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|v| *v > 0)
+                        .ok_or("申赎单位数应为正整数")?;
+                    let rows = result["rows"].as_array_mut().unwrap();
+                    rows.retain(|row| row["ts_code"].as_str() == Some(code.as_str()));
+                    for row in rows {
+                        add_order_totals(row, units);
+                    }
+                }
                 if params.get("details").is_none_or(|v| v != "1") {
                     for row in result["rows"].as_array_mut().unwrap() {
                         row["missing_count"] = json!(row["missing"].as_array().unwrap().len());
@@ -77,6 +89,19 @@ pub(crate) fn number(row: &Value, key: &str) -> Option<f64> {
         .as_f64()
         .or_else(|| row[key].as_str()?.parse().ok())
         .filter(|n| n.is_finite())
+}
+
+fn add_order_totals(row: &mut Value, units: u32) {
+    for (source, target) in [
+        ("adjusted_premium_expected_profit", "order_premium_profit"),
+        ("adjusted_discount_expected_profit", "order_discount_profit"),
+        ("basket_value", "order_basket_value"),
+        ("calculated_cash_component", "order_cash"),
+        ("creation_redemption_unit", "order_quantity"),
+    ] {
+        row[target] = json!(number(row, source).map(|v| v * units as f64));
+    }
+    row["order_units"] = json!(units);
 }
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or("")
@@ -590,6 +615,20 @@ fn component(row: &Value, price: Option<f64>) -> Result<f64, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn order_totals_scale_values_without_changing_per_unit_estimates() {
+        let mut row = json!({"adjusted_premium_expected_profit":12.5,"adjusted_discount_expected_profit":-20.,"basket_value":100.,"calculated_cash_component":-2.,"creation_redemption_unit":10.});
+        add_order_totals(&mut row, 3);
+        assert_eq!(row["order_premium_profit"], 37.5);
+        assert_eq!(row["order_discount_profit"], -60.);
+        assert_eq!(row["order_basket_value"], 300.);
+        assert_eq!(row["order_cash"], -6.);
+        assert_eq!(row["order_quantity"], 30.);
+        assert_eq!(row["adjusted_premium_expected_profit"], 12.5);
+        row["basket_value"] = Value::Null;
+        add_order_totals(&mut row, 2);
+        assert!(row["order_basket_value"].is_null());
+    }
     #[test]
     fn parquet_reader_projects_columns_across_batches_and_removes_temporary_file() {
         use arrow_array::{Int64Array, RecordBatch, StringArray};
