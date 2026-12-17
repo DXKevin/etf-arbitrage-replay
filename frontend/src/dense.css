@@ -1,0 +1,96 @@
+/* Dense desktop workstation: preserve legible text, reduce whitespace. */
+main { padding: 10px 12px 6px; max-width: none; }
+header { margin-bottom: 8px; }
+header .eyebrow { display: none; }
+h1 { font-size: 17px; margin: 0; }
+.panel { border-radius: 2px; }
+.clockbar { padding: 6px 10px; gap: 8px; margin-bottom: 8px; border-radius: 2px; }
+.clockbar button, .clockbar input, .clockbar select { padding: 5px 8px; }
+.clock { font-size: 18px; }
+.realized { display: flex; align-items: center; gap: 10px; }
+.realized b { font-size: 16px; margin: 0; }
+.clock-note { display: none; }
+.console-grid { grid-template-columns: minmax(520px, 1.2fr) minmax(570px, 1fr); gap: 8px; align-items: start; }
+.market-panel { min-width: 0; display: flex; flex-direction: column; height: calc(100dvh - 125px); min-height: 430px; }
+.market-toolbar { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-bottom: 1px solid #dce2de; flex-wrap: wrap; }
+.market-toolbar h2 { font-size: 12px; margin-right: 7px; }
+.market-toolbar button { padding: 3px 7px; font-size: 11px; border-radius: 2px; }
+.market-toolbar button.active { background: #087a54; color: white; border-color: #087a54; }
+.market-toolbar input { width: 135px; padding: 4px 6px; font-size: 11px; }
+.market-toolbar>span { margin-left: auto; font-size: 11px; color: #526259; }
+.market-scroll { flex: 1; overflow: auto; min-height: 0; }
+.market-table { width: 100%; font-size: 12px; border-collapse: separate; border-spacing: 0; }
+.market-table thead { position: sticky; top: 0; z-index: 2; }
+.market-table th { height: 27px; padding: 0 6px; border-bottom: 1px solid #cbd6ce; text-align: right; }
+.market-table th button { padding: 0; height: 26px; border: 0; border-radius: 0; background: transparent; font-size: 11px; color: #34483d; }
+.market-table td { height: 26px; padding: 0 6px; line-height: 25px; border-bottom: 1px solid #e6ebe7; border-right: 1px solid #eef1ee; text-align: right; font-family: 'SFMono-Regular', Consolas, monospace; }
+.market-table tbody tr { cursor: pointer; }
+.market-table tbody tr:nth-child(even) { background: #f7f9f6; }
+.market-table tbody tr:hover { background: #edf4ee; }
+.market-table tbody tr.selected { background: #dcefe4; }
+.market-table tbody tr.selected td:first-child { box-shadow: inset 3px 0 #087a54; }
+.market-table .fund-name { text-align: left; font-family: inherit; min-width: 100px; }
+.market-table .row-number { color: #68766e; font-size: 10px; }
+.market-table .favorite-button { padding: 0; border: 0; background: transparent; color: #087a54; height: 25px; vertical-align: middle; }
+.market-table .symbol-button { padding: 0; border: 0; background: transparent; color: #235f89; font: inherit; height: 25px; }
+.market-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding: 5px 8px; border-top: 1px solid #dce2de; font-size: 10px; color: #526259; }
+.trade-grid { grid-template-columns: minmax(0,1fr) 170px; gap: 8px; }
+.trade { padding: 10px; }
+.instrument h2 { font-size: 16px; margin-top: 3px; }
+.instrument h2 small { display: block; margin: 4px 0 0; font-size: 11px; }
+.direction { margin: 12px 0; gap: 5px; }
+.direction button { padding: 6px; font-size: 12px; }
+.configuration { gap: 8px; padding-bottom: 10px; }
+.configuration b { font-size: 14px; }
+.configuration label { margin-bottom: 5px; }
+.configuration input { height: 27px; padding: 4px; }
+.estimate { grid-template-columns: 1fr; gap: 5px; padding: 10px 0; }
+.estimate>div { display: grid; grid-template-columns: 1fr auto; gap: 5px; align-items: center; }
+.estimate>div>span:last-child { grid-column: 1 / -1; }
+.estimate strong { font-size: 23px; }
+.estimate dl { display: block; }
+.estimate dl div { display: flex; margin: 7px 0; }
+.estimate dd { margin: 0; }
+.execution-heading { margin: 12px 0 8px; }
+.steps { gap: 4px; }
+.steps button { padding: 7px 3px; min-width: 0; font-size: 10px; }
+.execution-actions { margin-top: 10px; gap: 6px; }
+.execution-actions button { padding: 6px 8px; font-size: 11px; }
+.model-note { margin-top: 10px; padding: 6px; line-height: 1.6; }
+.panel-heading { padding: 9px 10px; }
+.panel-heading h2 { font-size: 12px; }
+.quote-price { padding: 10px; }
+.quote-price strong { font-size: 20px; }
+.book-head, .book-row { padding: 5px 8px; gap: 4px; }
+.book-divider { padding: 6px 8px; }
+.book-summary { padding: 10px 8px; }
+.book-summary b { font-size: 14px; }
+.records { margin-top: 8px; min-height: 190px; }
+.records-header { padding: 0 10px; }
+.records-header .tabs { gap: 14px; }
+.records-header .tabs button { padding: 9px 0; font-size: 11px; }
+.records-header>span { display: none; }
+.records th, .records td { padding: 7px 9px; }
+.records .empty { min-height: 145px; gap: 8px; }
+footer { padding-top: 6px; }
+@media (max-width: 1200px) {
+  .console-grid { grid-template-columns: minmax(400px, 1.15fr) minmax(400px, 1fr); }
+  .trade-grid { grid-template-columns: minmax(0, 1fr) 145px; }
+  .trade { padding: 8px; }
+  .steps { flex-direction: column; }
+  .execution-heading { flex-wrap: wrap; gap: 5px; }
+  .quote-price { flex-wrap: wrap; gap: 5px; }
+}
+@media (max-width: 950px) {
+  .console-grid { grid-template-columns: 1fr; }
+  .market-panel { height: 480px; min-height: 0; }
+  .trade-grid { grid-template-columns: minmax(0, 1fr) 190px; }
+  .steps { flex-direction: row; }
+}
+@media (max-width: 600px) {
+  .trade-grid { grid-template-columns: 1fr; }
+  .market-panel { height: 460px; }
+  .market-toolbar { gap: 5px; }
+  .market-toolbar input { width: 115px; }
+  .realized { width: auto; margin-left: auto; }
+}
