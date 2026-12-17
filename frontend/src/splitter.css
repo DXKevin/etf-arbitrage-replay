@@ -74,8 +74,8 @@
 }
 @container (min-width: 601px) {
   .real-app .detail-container > .detail-area { grid-template-columns: minmax(0,1fr) 280px; grid-template-rows: minmax(0,max-content) minmax(0,1fr); }
-  .real-app .real-trade { align-self: start; }
-  .real-app .real-depth { grid-column: 2; grid-row: 1; align-self: start; }
+  .real-app .real-trade { align-self: stretch; }
+  .real-app .real-depth { grid-column: 2; grid-row: 1; align-self: stretch; }
   .real-app .detail-area > .records { grid-column: 1 / -1; grid-row: 2; }
 }
 @media(max-width:950px) {
