@@ -3,7 +3,7 @@ import { clockText } from './replay-clock';
 import { show } from './real-data';
 import './intraday.css';
 type Point = { time: number; price: number | null; iopv: number | null };
-type Series = { code: string; date: string; points: Point[] };
+type Series = { code: string; date: string; points: Point[]; axis: { price: number; percent: number | null }[] };
 export type ChartProps = { code: string; date: string; clock: number; reload: number };
 const minute = (t: number) => t <= 41400000 ? (t - 34200000) / 60000 : 120 + (t - 46800000) / 60000;
 export default function IntradayChart({ code, date, clock, reload }: ChartProps) {
@@ -39,10 +39,10 @@ export default function IntradayChart({ code, date, clock, reload }: ChartProps)
   }, [code, date, reload]);
   const points = data?.code === code && data.date === date ? data.points.filter(p => p.time <= clock) : [];
   const values = points.flatMap(p => [p.price, p.iopv]).filter((v): v is number => v != null && Number.isFinite(v));
-  const low = values.length ? Math.min(...values) : 0, high = values.length ? Math.max(...values) : 1;
-  const pad = Math.max((high - low) * .1, high * .0001), min = low - pad, max = high + pad;
+  const axis = data?.code === code && data.date === date ? data.axis ?? [] : [];
+  const min = axis[0]?.price ?? 0, max = axis.at(-1)?.price ?? 1;
   const width = Math.max(size.width, 150), height = Math.max(size.height, 100);
-  const left = 66, right = width - 22, top = 14, bottom = height - 28;
+  const left = 66, right = width - 66, top = 14, bottom = height - 28;
   const x = (t: number) => left + minute(t) / 240 * (right - left);
   const y = (v: number) => bottom - (v - min) / (max - min) * (bottom - top);
   const path = (key: 'price' | 'iopv') => {
@@ -58,8 +58,8 @@ export default function IntradayChart({ code, date, clock, reload }: ChartProps)
     <div className="intraday-legend"><b>{code}</b><span className="price-line">分时 {show(active?.price, 4)}</span><span className="iopv-line">IOPV {show(active?.iopv, 4)}</span><time>{active ? clockText(active.time) : date}</time></div>
     {error && <div className="reference-error" role="alert">{error}</div>}
     <div className="intraday-plot" ref={host}><svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${code} 分时价格与 IOPV`} onPointerMove={e => setHover(e.clientX - e.currentTarget.getBoundingClientRect().left)} onPointerLeave={() => setHover(null)}>
-      {[0, 1, 2, 3, 4].map(i => { const v = min + (max - min) * i / 4; return <g key={i}><line className="chart-grid" x1={left} x2={right} y1={y(v)} y2={y(v)}/><text x={left - 8} y={y(v) + 4} textAnchor="end">{values.length ? v.toFixed(4) : '—'}</text></g>; })}
-      {[[0, '09:30'], [60, '10:30'], [120, '11:30 / 13:00'], [180, '14:00'], [240, '15:00']].map(([m, label]) => <text key={m} x={left + Number(m) / 240 * (right - left)} y={height - 7} textAnchor="middle">{label}</text>)}
+      {[0, 1, 2, 3, 4].map(i => { const tick = axis[i], v = tick?.price ?? i / 4; const percent = tick?.percent; const color = percent == null || Math.abs(percent) < 1e-8 ? 'chart-neutral' : percent > 0 ? 'chart-up' : 'chart-down'; return <g key={i}><line className={i === 2 ? 'chart-baseline' : 'chart-grid'} x1={left} x2={right} y1={y(v)} y2={y(v)}/><text className={color} x={left - 8} y={y(v) + 4} textAnchor="end">{tick ? v.toFixed(4) : '—'}</text><text className={color} x={right + 8} y={y(v) + 4}>{percent == null ? '—' : (percent > 1e-8 ? '+' : '') + (Math.abs(percent) < 1e-8 ? 0 : percent).toFixed(2) + '%'}</text></g>; })}
+      {[[0, '09:30'], [60, '10:30'], [120, '11:30 / 13:00'], [180, '14:00'], [240, '15:00']].map(([m, label]) => { const px = left + Number(m) / 240 * (right - left); return <g key={m}><line className="chart-grid" x1={px} x2={px} y1={top} y2={bottom}/><text x={px} y={height - 7} textAnchor="middle">{label}</text></g>; })}
       <path className="chart-price" d={path('price')}/><path className="chart-iopv" d={path('iopv')}/>
       {active && <g>{hover != null && <line className="chart-cursor" x1={x(active.time)} x2={x(active.time)} y1={top} y2={bottom}/>} {(['price', 'iopv'] as const).map(key => active[key] != null && <circle key={key} className={`dot-${key}`} cx={x(active.time)} cy={y(active[key])} r="3"/>)}</g>}
       {!values.length && <text x={(left + right) / 2} y={(top + bottom) / 2} textAnchor="middle">{data ? '暂无分时数据' : '加载中'}</text>}

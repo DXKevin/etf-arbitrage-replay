@@ -4,7 +4,7 @@
 .intraday-plot { flex:1; min-height:140px; min-width:0; }
 .intraday-plot svg { display:block; }
 .intraday-plot text { font-size:10px; fill:#65776f; }
-.chart-grid { stroke:#e6ece8; stroke-dasharray:3 3; }
+.chart-grid { stroke:#bac8c0; stroke-width:1; stroke-dasharray:3 3; }
 .chart-price,.chart-iopv { fill:none; stroke-width:1.5; stroke-linejoin:round; }
 .chart-price { stroke:#1674b8; }
 .chart-iopv { stroke:#dc8c15; }
@@ -13,3 +13,8 @@
 .chart-cursor { stroke:#85978e; stroke-dasharray:4 3; }
 .dot-price { fill:#1674b8; }
 .dot-iopv { fill:#dc8c15; }
+
+.chart-baseline { stroke:#899b90; stroke-width:1; stroke-dasharray:6 3; }
+.intraday-plot .chart-up { fill:#ce3c35; }
+.intraday-plot .chart-down { fill:#00865c; }
+.intraday-plot .chart-neutral { fill:#526259; }

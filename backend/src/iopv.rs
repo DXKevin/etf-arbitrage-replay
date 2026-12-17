@@ -304,6 +304,7 @@ struct Quote {
     ask: Option<f64>,
     last: Option<f64>,
     has_trades: bool,
+    pre_close: Option<f64>,
 }
 #[derive(Default)]
 struct Quotes(Vec<(u32, u64, Quote)>);
@@ -328,6 +329,45 @@ fn profits(
             .zip(quote.and_then(|q| q.ask))
             .map(|((value, units), ask)| (value - ask) * units),
     )
+}
+
+// Both price and percentage axes use the same previous-close baseline.
+fn chart_axis(points: &[Value], reference: Option<f64>) -> Vec<Value> {
+    let values: Vec<f64> = points
+        .iter()
+        .flat_map(|p| [p["price"].as_f64(), p["iopv"].as_f64()])
+        .flatten()
+        .collect();
+    if values.is_empty() && reference.is_none() {
+        return vec![];
+    }
+    let low = values
+        .iter()
+        .copied()
+        .reduce(f64::min)
+        .unwrap_or(reference.unwrap_or(0.));
+    let high = values
+        .iter()
+        .copied()
+        .reduce(f64::max)
+        .unwrap_or(reference.unwrap_or(1.));
+    let (min, max) = if let Some(base) = reference {
+        let span = (high - base)
+            .abs()
+            .max((low - base).abs())
+            .max(base * 0.001)
+            * 1.1;
+        (base - span, base + span)
+    } else {
+        let pad = ((high - low) * 0.1).max(high * 0.0001);
+        (low - pad, high + pad)
+    };
+    (0..=4)
+        .map(|i| {
+            let price = min + (max - min) * i as f64 / 4.;
+            json!({"price":price,"percent":reference.map(|base| (price / base - 1.) * 100.)})
+        })
+        .collect()
 }
 
 struct Day {
@@ -464,6 +504,7 @@ impl Day {
                     "snapshot_time",
                     "send_time",
                     "last_px",
+                    "pre_close_px",
                     "total_volume_trade",
                     "source_row_no",
                     "base_source_row_no",
@@ -521,6 +562,7 @@ impl Day {
                     "bid_price_1",
                     "offer_price_1",
                     "last_px",
+                    "pre_close_px",
                     "total_volume_trade",
                     "source_row_no",
                     "base_source_row_no",
@@ -536,6 +578,7 @@ impl Day {
                             Quote {
                                 bid: number(&r, "bid_price_1").filter(|v| *v > 0.),
                                 ask: number(&r, "offer_price_1").filter(|v| *v > 0.),
+                                pre_close: number(&r, "pre_close_px").filter(|v| *v > 0.),
                                 last: number(&r, "last_px").filter(|v| *v > 0.),
                                 has_trades: number(&r, "total_volume_trade")
                                     .is_some_and(|v| v > 0.),
@@ -624,7 +667,15 @@ impl Day {
                 json!({"time":time,"price":last,"iopv":iopv})
             })
             .collect();
-        Ok(json!({"code":code,"date":date,"time":clock,"points":points}))
+        let reference = self
+            .quotes
+            .get(code)
+            .and_then(|q| q.at(clock))
+            .and_then(|q| q.pre_close);
+        let axis = chart_axis(&points, reference);
+        Ok(
+            json!({"code":code,"date":date,"time":clock,"points":points,"pre_close":reference,"axis":axis}),
+        )
     }
 
     fn calculate(&self, date: &str, clock: u32) -> Value {
@@ -810,6 +861,15 @@ mod tests {
         let (premium, discount) = profits(Some(3.2), Some(100.), Some(first));
         assert!((premium.unwrap() + 20.).abs() < 1e-10);
         assert!((discount.unwrap() - 10.).abs() < 1e-10);
+    }
+    #[test]
+    fn chart_percentage_axis_uses_previous_close() {
+        let axis = chart_axis(&[json!({"price":10.2,"iopv":9.9})], Some(10.));
+        assert_eq!(axis.len(), 5);
+        assert!((axis[2]["price"].as_f64().unwrap() - 10.).abs() < 1e-10);
+        assert!(axis[2]["percent"].as_f64().unwrap().abs() < 1e-10);
+        assert!((axis[4]["percent"].as_f64().unwrap() - 2.2).abs() < 1e-10);
+        assert!(chart_axis(&[json!({"price":10.})], None)[0]["percent"].is_null());
     }
     #[test]
     fn formula_and_missing_component() {
