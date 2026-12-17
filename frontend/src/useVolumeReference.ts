@@ -27,7 +27,8 @@ export function useVolumeReference(code: string, date: string, clock: number, un
           const body = await response.json();
           if (!response.ok) throw new Error(body.error || response.statusText);
           if (controller.signal.aborted) return;
-          setData(body);
+          // Keep the last displayed result while editing; never apply an obsolete unit count.
+          if (requestedUnits === latest.current.units && time <= latest.current.clock) setData(body);
           const sourceError = String(body.source_error ?? '');
           setError(/尚无已发布数据|文件缺失|文件不存在|No such file or directory/.test(sourceError) ? '' : sourceError);
           previous = key;
@@ -38,5 +39,6 @@ export function useVolumeReference(code: string, date: string, clock: number, un
     void update();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [code, date, reload]);
-  return { data: data?.code === code && data.date === date && data.units === units && data.time <= clock ? data : null, error };
+  const visible = data?.code === code && data.date === date && data.time <= clock ? data : null;
+  return { data: visible, pending: visible == null || visible.units !== units, error };
 }
