@@ -120,3 +120,6 @@
 
 .execution-records .records-header .tabs { min-width: 0; overflow-x: auto; flex-shrink: 1; }
 .execution-records .records-header .tabs button { flex-shrink: 0; }
+
+/* Loading, empty and snapshot states share one row so the aligned trade panel stays still. */
+.real-depth .real-book-meta { height: 30px; line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
