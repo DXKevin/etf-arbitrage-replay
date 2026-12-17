@@ -23,14 +23,19 @@ export default function ExecutionQuotes({ code, direction }: { code: string; dir
     const buy = asset === 'etf' ? direction === '赎回' : direction === '申购';
     return <div className="execution-quote" key={asset}>
       <label htmlFor={`quote-${asset}`}>{label} {buy ? '买入' : '卖出'}</label>
-      <select id={`quote-${asset}`} aria-label={`${label}报价方式`} value={rule.mode} onChange={e => update(asset, { mode: e.target.value as QuoteRule['mode'] })}>
-        <option value="fixed">固定价格</option><option value="latest">最新价</option><option value="book">盘口档位</option>
+      <select id={`quote-${asset}`} aria-label={`${label}报价方式`} value={rule.mode === 'book' ? `${rule.side}-${rule.level}` : rule.mode} onChange={e => {
+        const value = e.target.value;
+        if (value === 'fixed' || value === 'latest') update(asset, { mode: value });
+        else {
+          const [side, level] = value.split('-');
+          update(asset, { mode: 'book', side: side as QuoteRule['side'], level: Number(level) });
+        }
+      }}>
+        <option value="fixed">固定价格</option><option value="latest">最新价</option>
+        {(['bid', 'ask'] as const).flatMap(side => ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'].map((level, i) =>
+          <option key={`${side}-${i + 1}`} value={`${side}-${i + 1}`}>{side === 'bid' ? '买' : '卖'}{level}</option>))}
       </select>
       {rule.mode === 'fixed' && <input aria-label={`${label}固定价格`} type="number" min="0" step="0.001" placeholder="价格 / 元" value={rule.price} onChange={e => update(asset, { price: e.target.value })}/>}
-      {rule.mode === 'book' && <>
-        <select aria-label={`${label}盘口方向`} value={rule.side} onChange={e => update(asset, { side: e.target.value as QuoteRule['side'] })}><option value="bid">买盘</option><option value="ask">卖盘</option></select>
-        <select aria-label={`${label}盘口档位`} value={rule.level} onChange={e => update(asset, { level: Number(e.target.value) })}>{Array.from({ length: 10 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} 档</option>)}</select>
-      </>}
     </div>;
   })}</div>;
 }
