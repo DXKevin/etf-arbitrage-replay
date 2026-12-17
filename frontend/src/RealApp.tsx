@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { snapshotMillis, latestSnapshot, clockText } from './replay-clock';
 import RealTradePanel from './RealTradePanel';
-import { Layers3, Activity } from 'lucide-react';
 import { api, dataset, read, show, snapshotTime, type Row } from './real-data';
 
 type Coverage = { first_partition: string; last_partition: string; partition_count: number };
-export default function RealApp({ onDemo }: { onDemo: () => void }) {
+export default function RealApp() {
   const [date, setDate] = useState(() => new URLSearchParams(window.location.search).get('date') || '2025-11-13');
   const [basic, setBasic] = useState<Row[]>([]), [pcfs, setPcfs] = useState<Row[]>([]);
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('etf') || '510300.SH'), [search, setSearch] = useState('');
@@ -86,12 +85,11 @@ export default function RealApp({ onDemo }: { onDemo: () => void }) {
   const columns = [['ts_code','代码'],['csname','名称'],['creation_redemption_unit','申赎单位/份'],['nav','PCF 净值'],['estimated_cash_component','预估现金差额'],['creation_redemption','申赎状态'],['ann_date','披露日期'],['trade_date','PCF 交易日期']];
   function select(code: string) { setSelected(code); }
   return <div className="shell real-app">
-    <aside className="rail"><div className="logo"><Layers3 size={23}/></div><div className="rail-active"><Activity size={22}/></div><span>ETF<br/>回放</span><b>QS</b></aside>
     <main>
       <section className="clockbar"><label>回放日期 <input aria-label="数据日期" type="date" value={date} onChange={e => { setDate(e.target.value); setPlaying(false); setClock(34200000); }}/></label><label>回放时钟 <input aria-label="回放时钟" type="time" step="1" value={clockText(clock)} onChange={e => { if (!e.target.value) return; const [h,m,s=0] = e.target.value.split(':').map(Number); setPlaying(false); setClock((h*3600+m*60+s)*1000); }}/></label><button className="primary" onClick={() => setPlaying(!playing)} disabled={clock >= 54000000}>{playing ? '暂停回放' : '播放回放'}</button><button onClick={() => { setPlaying(false); setClock(t => Math.min(54000000,t+1000)); }}>前进 1 秒</button><select aria-label="回放速度" value={speed} onChange={e=>setSpeed(+e.target.value)}>{[1,5,10,30,60].map(n=><option key={n} value={n}>{n}×</option>)}</select><button onClick={() => { setPlaying(false); setClock(34200000); }}>重置时钟</button><button onClick={() => setReload(v=>v+1)} disabled={loading}>刷新数据</button><span className="real-data-note">统一时钟 · 真实数据</span></section>
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
       <div className="console-grid">
-        <section className="panel market-panel"><div className="market-toolbar"><h2>ETF 行情</h2><input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span></div><div className="market-scroll"><table className="market-table"><thead><tr>{columns.map(([key,label]) => <th key={key}><button onClick={() => { if (sort === key) setDescending(!descending); else { setSort(key); setDescending(false); } }}>{label}{sort === key ? descending ? ' ↓' : ' ↑' : ''}</button></th>)}<th>申购净利</th><th>赎回净利</th></tr></thead><tbody>{rows.map(r => <tr key={String(r.ts_code)} className={r.ts_code === selected ? 'selected' : ''} onClick={() => select(String(r.ts_code))}><td><button className="symbol-button" onClick={e => { e.stopPropagation(); select(String(r.ts_code)); }}>{show(r.ts_code)}</button></td><td className="fund-name">{show(r.csname ?? r.etf_name)}</td>{columns.slice(2).map(([key]) => <td key={key}>{show(r[key])}</td>)}<td>待计算</td><td>待计算</td></tr>)}</tbody></table>{!loading && !rows.length && <div className="empty">无匹配数据</div>}</div><div className="market-status">PCF 净值非实时 IOPV；空值保留为 —<span>套利计算尚未接入成分股行情</span></div></section>
+        <section className="panel market-panel"><div className="market-toolbar"><h2>ETF 行情</h2><input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span></div><div className="market-scroll"><table className="market-table"><thead><tr>{columns.map(([key,label]) => <th key={key}><button onClick={() => { if (sort === key) setDescending(!descending); else { setSort(key); setDescending(false); } }}>{label}{sort === key ? descending ? ' ↓' : ' ↑' : ''}</button></th>)}<th>申购净利</th><th>赎回净利</th></tr></thead><tbody>{rows.map(r => <tr key={String(r.ts_code)} className={r.ts_code === selected ? 'selected' : ''} onClick={() => select(String(r.ts_code))}><td><button className="symbol-button" onClick={e => { e.stopPropagation(); select(String(r.ts_code)); }}>{show(r.ts_code)}</button></td><td className="fund-name">{show(r.csname ?? r.etf_name)}</td>{columns.slice(2).map(([key]) => <td key={key}>{show(r[key])}</td>)}<td>待计算</td><td>待计算</td></tr>)}</tbody></table>{!loading && !rows.length && <div className="empty">无匹配数据</div>}</div></section>
         <div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} current={current}/>
           <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div><div className="depth-controls"><span>{depthStatus}</span></div>
 
@@ -101,7 +99,6 @@ export default function RealApp({ onDemo }: { onDemo: () => void }) {
         </div>
       </div>
 
-      <footer><span>Rust API → QuantStone Rust SDK → 已发布数据</span><span>数据错误直接展示，不回退到模拟行情 <button onClick={onDemo}>模拟演示</button></span></footer>
     </main>
   </div>;
 }

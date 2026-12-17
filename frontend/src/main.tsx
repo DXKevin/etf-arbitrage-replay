@@ -5,4 +5,5 @@ import './console.css';
 import './dense.css';
 import './real.css';
 import './details.css';
+import './workspace.css';
 createRoot(document.getElementById('root')!).render(<React.StrictMode><Root /></React.StrictMode>);

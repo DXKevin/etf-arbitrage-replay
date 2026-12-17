@@ -1,0 +1,49 @@
+/* Fill the viewport; each data panel owns its scrolling. */
+.real-app { height: 100dvh; min-height: 0; }
+.real-app > main {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  padding: 6px 8px 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.real-app .clockbar { flex: none; margin-bottom: 6px; }
+.real-app .data-error { flex: none; max-height: 80px; overflow: auto; }
+.real-app .console-grid {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+.real-app .market-panel { height: 100%; min-height: 0; }
+.real-app .detail-area {
+  min-height: 0;
+  grid-template-rows: minmax(0, max-content) minmax(130px, 1fr);
+  align-content: stretch;
+}
+.real-app .real-trade, .real-app .real-depth {
+  max-height: calc(100dvh - 210px);
+  min-height: 0;
+  overflow: auto;
+}
+.real-app .detail-area > .records {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.real-app .records-header { flex: none; }
+.real-app .records .empty { flex: 1; min-height: 80px; }
+@media (min-width: 951px) and (max-width: 1250px) {
+  .real-app .detail-area { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(130px, .7fr); }
+  .real-app .real-trade, .real-app .real-depth { max-height: none; }
+}
+@media (max-width: 950px) {
+  .real-app { height: auto; min-height: 100dvh; }
+  .real-app > main { height: auto; }
+  .real-app .console-grid { flex: none; }
+  .real-app .market-panel { height: 440px; }
+  .real-app .detail-area { grid-template-rows: auto auto minmax(180px,1fr); }
+  .real-app .real-trade, .real-app .real-depth { max-height: none; }
+}
