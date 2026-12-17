@@ -96,7 +96,9 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
             title={favorites.includes(String(row.ts_code)) ? '移除自选' : '添加自选'}
             onClick={e => { e.stopPropagation(); onToggleFavorite(String(row.ts_code)); }}>{favorites.includes(String(row.ts_code)) ? '★' : '☆'}</button><button className="symbol-button" onClick={e => { e.stopPropagation(); onSelect(String(row.ts_code)); }}>{show(row.ts_code)}</button></td>
           <td className="fund-name frozen-column" style={{ left: displayedWidths[0] }} title={show(row.csname ?? row.etf_name)}>{show(row.csname ?? row.etf_name)}</td>
-          {columns.slice(2).map(([key]) => <td key={key} title={key.endsWith('iopv') && row[key] == null ? String(row.iopv_status ?? '待计算') : show(row[key])}>{show(row[key], key.endsWith('iopv') ? 4 : 2)}</td>)}
+          {columns.slice(2).map(([key]) => <td key={key}
+            className={key.endsWith('expected_profit') && typeof row[key] === 'number' ? row[key] > 0 ? 'profit-gain' : row[key] < 0 ? 'profit-loss' : undefined : undefined}
+            title={key.endsWith('iopv') && row[key] == null ? String(row.iopv_status ?? '待计算') : show(row[key])}>{show(row[key], key.endsWith('iopv') ? 4 : 2)}</td>)}
         </tr>)}
         {end < rows.length && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={columns.length} style={{ height: (rows.length - end) * ROW_HEIGHT }}/></tr>}
       </tbody>

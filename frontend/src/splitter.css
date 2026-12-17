@@ -46,6 +46,8 @@
 .real-app .virtual-etf-table .frozen-column:nth-child(2) { border-right: 1px solid #b9c8be; box-shadow: 3px 0 4px -3px #526259; }
 .real-app .virtual-etf-table .watchlist-star { padding: 0; margin-right: 3px; width: 13px; height: 25px; border: 0; background: transparent; color: #718578; font-size: 13px; vertical-align: middle; }
 .real-app .virtual-etf-table .watchlist-star[aria-pressed="true"] { color: #087a54; }
+.real-app .virtual-etf-table .profit-gain { color: #bb4a40; }
+.real-app .virtual-etf-table .profit-loss { color: #087a54; }
 .real-app .real-depth .stacked-book { table-layout: auto; }
 .real-app .real-depth .stacked-book th { width: auto; }
 .real-app .real-depth .stacked-book td,.real-app .real-depth .stacked-book th { padding: 2px 8px; font-size: 11px; }
