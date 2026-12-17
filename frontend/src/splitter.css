@@ -49,15 +49,15 @@
 .real-app .market-scroll::-webkit-scrollbar-thumb { background: #9caea3; border: 2px solid #edf1ee; border-radius: 6px; }
 .real-app .market-scroll::-webkit-scrollbar-track { background: #edf1ee; }
 @container (max-width: 600px) {
-  .real-app .detail-container > .detail-area { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) minmax(0,1fr) minmax(0,.7fr); }
+  .real-app .detail-container > .detail-area { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,max-content) minmax(0,1fr) minmax(0,1fr); }
   .real-app .real-depth { grid-column: 1; grid-row: 2; max-height: none; }
   .real-app .real-trade { max-height: none; }
   .real-app .detail-area > .records { grid-row: 3; }
 }
 @container (min-width: 601px) {
   .real-app .detail-container > .detail-area { grid-template-columns: minmax(0,1fr) 280px; grid-template-rows: minmax(0,max-content) minmax(0,1fr); }
-  .real-app .real-depth { grid-column: 2; grid-row: 1; }
-  .real-app .detail-area > .records { grid-row: 2; }
+  .real-app .real-depth { grid-column: 2; grid-row: 1 / 3; align-self: start; max-height: 100%; }
+  .real-app .detail-area > .records { grid-column: 1; grid-row: 2; }
 }
 @media(max-width:950px) {
   .real-app .console-grid { grid-template-columns: minmax(0,1fr); row-gap: 8px; }
