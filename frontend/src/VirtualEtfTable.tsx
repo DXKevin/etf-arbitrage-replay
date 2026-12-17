@@ -4,10 +4,10 @@ import { show, type Row } from './real-data';
 const ROW_HEIGHT = 28;
 const HEADER_HEIGHT = 28;
 const BUFFER = 6;
-const DEFAULT_WIDTHS = [100, 128, 90, 100, 120, 140, 150, 175, 150, 175];
+const DEFAULT_WIDTHS = [100, 128, 90, 100, 95, 120, 140, 150, 175, 150, 175];
 const columns = [
   ['ts_code', '代码'], ['csname', '名称'],
-  ['calculated_iopv', 'IOPV'], ['adjusted_iopv', '修正 IOPV'],
+  ['calculated_iopv', 'IOPV'], ['adjusted_iopv', '修正 IOPV'], ['premium_rate', '溢价率'],
   ['calculated_cash_component', '预估现金差额'], ['premarket_cash_component', '盘前预估现金差额'],
   ['premium_expected_profit', '溢价套利预期利润'], ['adjusted_premium_expected_profit', '修正溢价套利预期利润'],
   ['discount_expected_profit', '折价套利预期利润'], ['adjusted_discount_expected_profit', '修正折价套利预期利润'],
@@ -58,7 +58,7 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
         className={index < 2 ? 'frozen-column' : undefined}
         style={index < 2 ? { left: index === 0 ? 0 : displayedWidths[0] } : undefined}
         aria-sort={sort === key ? descending ? 'descending' : 'ascending' : 'none'}>
-        <button className="column-sort" title={key.endsWith('expected_profit') ? `${label}：元 / 最小申赎单位，未扣费用` : label} onClick={() => onSort(key)}>{label}{sort === key ? descending ? ' ↓' : ' ↑' : ''}</button>
+        <button className="column-sort" title={key === 'premium_rate' ? '(ETF 最新成交价 / IOPV − 1) × 100%' : key.endsWith('expected_profit') ? `${label}：元 / 最小申赎单位，未扣费用` : label} onClick={() => onSort(key)}>{label}{sort === key ? descending ? ' ↓' : ' ↑' : ''}</button>
         <span className="column-resizer" role="separator" aria-label={'调整' + label + '列宽'}
           aria-orientation="vertical" aria-valuenow={Math.round(displayedWidths[index])} aria-valuemin={60} tabIndex={0}
           title="拖动调整列宽，双击恢复默认"
@@ -97,8 +97,8 @@ export default memo(function VirtualEtfTable({ rows, selected, loading, sort, de
             onClick={e => { e.stopPropagation(); onToggleFavorite(String(row.ts_code)); }}>{favorites.includes(String(row.ts_code)) ? '★' : '☆'}</button><button className="symbol-button" onClick={e => { e.stopPropagation(); onSelect(String(row.ts_code)); }}>{show(row.ts_code)}</button></td>
           <td className="fund-name frozen-column" style={{ left: displayedWidths[0] }} title={show(row.csname ?? row.etf_name)}>{show(row.csname ?? row.etf_name)}</td>
           {columns.slice(2).map(([key]) => <td key={key}
-            className={key.endsWith('expected_profit') && typeof row[key] === 'number' ? row[key] > 0 ? 'profit-gain' : row[key] < 0 ? 'profit-loss' : undefined : undefined}
-            title={key.endsWith('iopv') && row[key] == null ? String(row.iopv_status ?? '待计算') : show(row[key])}>{show(row[key], key.endsWith('iopv') ? 4 : 2)}</td>)}
+            className={(key.endsWith('expected_profit') || key === 'premium_rate') && typeof row[key] === 'number' ? row[key] > 0 ? 'profit-gain' : row[key] < 0 ? 'profit-loss' : undefined : undefined}
+            title={key.endsWith('iopv') && row[key] == null ? String(row.iopv_status ?? '待计算') : show(row[key])}>{show(row[key], key.endsWith('iopv') ? 4 : 2)}{key === 'premium_rate' && typeof row[key] === 'number' ? '%' : ''}</td>)}
         </tr>)}
         {end < rows.length && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={columns.length} style={{ height: (rows.length - end) * ROW_HEIGHT }}/></tr>}
       </tbody>

@@ -23,9 +23,6 @@
 .intraday-seek input { appearance:none; width:100%; margin:0; padding:0; height:4px; border:0; background:#ccd9d1; border-radius:2px; cursor:pointer; }
 .intraday-seek input::-webkit-slider-thumb { appearance:none; width:16px; height:16px; background:#087a54; border:2px solid white; border-radius:50%; box-shadow:0 0 0 1px #087a54; }
 .intraday-seek input::-moz-range-thumb { width:12px; height:12px; background:#087a54; border:2px solid white; border-radius:50%; }
-.replay-controls.compact .replay-setting { display:none; }
-.replay-controls.compact { padding-top:3px; padding-bottom:3px; }
-.compact-clock { font-variant-numeric:tabular-nums; font-size:11px; }
 .replay-load-status { margin-left:auto; font-size:11px; color:#526259; }
 .pending { color:#087a54; }
 .pending::before { content:''; display:inline-block; width:9px; height:9px; border:2px solid #badbcd; border-top-color:#087a54; border-radius:50%; margin-right:6px; animation:replay-spin .8s linear infinite; vertical-align:middle; }

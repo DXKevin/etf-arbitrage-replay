@@ -3,7 +3,7 @@ import { clockText } from './replay-clock';
 import { show } from './real-data';
 import './intraday.css';
 import { tradingClock, tradingElapsed } from './trading-clock';
-type Point = { time: number; price: number | null; iopv: number | null };
+type Point = { time: number; price: number | null; iopv: number | null; premium_rate: number | null };
 type Series = { code: string; date: string; points: Point[]; axis: { price: number; percent: number | null }[] };
 export type ChartProps = { code: string; date: string; clock: number; reload: number; onSeek: (time: number) => void; onPause: () => void };
 const minute = (t: number) => t <= 41400000 ? (t - 34200000) / 60000 : 120 + (t - 46800000) / 60000;
@@ -60,7 +60,7 @@ export default function IntradayChart({ code, date, clock, reload, onSeek, onPau
   };
   const active = hover == null ? points.at(-1) : points.reduce<Point | undefined>((best, p) => !best || Math.abs(x(p.time) - hover) < Math.abs(x(best.time) - hover) ? p : best, undefined);
   return <div className="intraday">
-    <div className="intraday-legend"><b>{code}</b><span className="price-line">分时 {show(active?.price, 4)}</span><span className="iopv-line">IOPV {show(active?.iopv, 4)}</span><time>{scrub != null ? clockText(scrubTime(scrub)) : active ? clockText(active.time) : date}</time></div>
+    <div className="intraday-legend"><b>{code}</b><span className="price-line">分时 {show(active?.price, 4)}</span><span className="iopv-line">IOPV {show(active?.iopv, 4)}</span><span className={active?.premium_rate == null ? undefined : active.premium_rate > 0 ? "profit-gain" : active.premium_rate < 0 ? "profit-loss" : undefined} title="(ETF 最新成交价 / IOPV − 1) × 100%">溢价率 {show(active?.premium_rate, 2)}{active?.premium_rate != null ? "%" : ""}</span><time>{scrub != null ? clockText(scrubTime(scrub)) : active ? clockText(active.time) : date}</time></div>
     {error && <div className="reference-error" role="alert">{error}</div>}
     <div className="intraday-plot" ref={host}><svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${code} 分时价格与 IOPV`} onPointerMove={e => setHover(e.clientX - e.currentTarget.getBoundingClientRect().left)} onPointerLeave={() => setHover(null)}>
       {[0, 1, 2, 3, 4].map(i => { const tick = axis[i], v = tick?.price ?? i / 4; const percent = tick?.percent; const color = percent == null || Math.abs(percent) < 1e-8 ? 'chart-neutral' : percent > 0 ? 'chart-up' : 'chart-down'; return <g key={i}><line className={i === 2 ? 'chart-baseline' : 'chart-grid'} x1={left} x2={right} y1={y(v)} y2={y(v)}/><text className={color} x={left - 8} y={y(v) + 4} textAnchor="end">{tick ? v.toFixed(4) : '—'}</text><text className={color} x={right + 8} y={y(v) + 4}>{percent == null ? '—' : (percent > 1e-8 ? '+' : '') + (Math.abs(percent) < 1e-8 ? 0 : percent).toFixed(2) + '%'}</text></g>; })}

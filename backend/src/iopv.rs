@@ -331,6 +331,13 @@ fn profits(
     )
 }
 
+fn premium_rate(price: Option<f64>, iopv: Option<f64>) -> Option<f64> {
+    price
+        .filter(|v| v.is_finite() && *v > 0.)
+        .zip(iopv.filter(|v| v.is_finite() && *v > 0.))
+        .map(|(price, iopv)| (price / iopv - 1.) * 100.)
+}
+
 // Both price and percentage axes use the same previous-close baseline.
 fn chart_axis(points: &[Value], reference: Option<f64>) -> Vec<Value> {
     let values: Vec<f64> = points
@@ -664,7 +671,7 @@ impl Day {
                     .get(code)
                     .and_then(|q| q.at(time))
                     .and_then(|q| q.last);
-                json!({"time":time,"price":last,"iopv":iopv})
+                json!({"time":time,"price":last,"iopv":iopv,"premium_rate":premium_rate(last, iopv)})
             })
             .collect();
         let reference = self
@@ -702,6 +709,7 @@ impl Day {
             let (premium, discount) = profits(iopv, f.units, quote);
             let (adjusted_premium, adjusted_discount) = profits(adjusted_iopv, f.units, quote);
             json!({"ts_code":f.code,"calculated_iopv":iopv,"adjusted_iopv":adjusted_iopv,
+                "premium_rate":premium_rate(quote.and_then(|q|q.last), iopv),
                 "calculated_cash_component":estimated_cash,"premarket_cash_component":f.cash,
                 "premium_expected_profit":premium,"discount_expected_profit":discount,
                 "adjusted_premium_expected_profit":adjusted_premium,"adjusted_discount_expected_profit":adjusted_discount,
@@ -861,6 +869,15 @@ mod tests {
         let (premium, discount) = profits(Some(3.2), Some(100.), Some(first));
         assert!((premium.unwrap() + 20.).abs() < 1e-10);
         assert!((discount.unwrap() - 10.).abs() < 1e-10);
+    }
+    #[test]
+    fn premium_rate_uses_iopv_and_requires_valid_prices() {
+        assert!((premium_rate(Some(1.01), Some(1.)).unwrap() - 1.).abs() < 1e-10);
+        assert!((premium_rate(Some(0.99), Some(1.)).unwrap() + 1.).abs() < 1e-10);
+        assert_eq!(premium_rate(Some(1.), Some(1.)), Some(0.));
+        assert_eq!(premium_rate(None, Some(1.)), None);
+        assert_eq!(premium_rate(Some(1.), None), None);
+        assert_eq!(premium_rate(Some(1.), Some(0.)), None);
     }
     #[test]
     fn chart_percentage_axis_uses_previous_close() {
