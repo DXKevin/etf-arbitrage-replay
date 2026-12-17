@@ -24,7 +24,7 @@ export default function RealApp() {
   const togglePlaying = useCallback(() => { if (clock >= 54000000) setClock(34200000); setPlaying(v => !v); }, [clock]);
   const execution = useExecution(date, clock);
   const { codes: favorites, onlyFavorites, toggleFavorite, setOnlyFavorites } = useWatchlist();
-  const { valuations, error: iopvError, loading: marketLoading } = useIopv(date, clock, reload);
+  const { valuations, error: iopvError, loading: marketLoading, seeking } = useIopv(date, clock, reload);
   const iopvProgress = useLoadProgress(date, 'iopv', marketLoading, reload);
   const depthProgress = useLoadProgress(date, `read:${dataset.depth(selected.endsWith('SH') ? 'sh' : 'sz')}:${selected.split('.')[0]}`, depthStatus === '加载中', reload);
   const [sort, setSort] = useState('ts_code'), [descending, setDescending] = useState(false);
@@ -108,7 +108,7 @@ export default function RealApp() {
       {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}
       <div className="console-grid">
         <section className="panel market-panel"><div className="market-toolbar">
-          {(loading || marketLoading || depthStatus === "加载中") && <small className="pending" role="status">{marketLoading ? `加载行情 · ${iopvProgress}` : depthStatus === "加载中" ? `加载盘口 · ${depthProgress}` : "加载 PCF"}</small>}
+          {(seeking || loading || marketLoading || depthStatus === "加载中") && <small className="pending" role="status">{seeking ? "正在定位回放…" : marketLoading ? `加载行情 · ${iopvProgress}` : depthStatus === "加载中" ? `加载盘口 · ${depthProgress}` : "加载 PCF"}</small>}
           <button className={!onlyFavorites ? 'active' : ''} aria-pressed={!onlyFavorites} onClick={() => setOnlyFavorites(false)}>全部</button>
           <button className={onlyFavorites ? 'active' : ''} aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(true)}>自选</button>
           <input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span>

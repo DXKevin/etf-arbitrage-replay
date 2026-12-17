@@ -36,7 +36,7 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
           if (!response.ok) throw new Error(body.error || response.statusText);
           if (controller.signal.aborted) return;
           const data = body as Response;
-          if (requestedUnits === latestUnits.current && requestedFees === latestFees.current) setResult({date: data.date, time: data.time, rows: data.rows.map(({missing, ...row}) => ({...row, iopv_status: missing.length ? missing.map(m => `${m.code}: ${m.reason}`).join('；') + `（共 ${row.missing_count ?? missing.length} 项）` : row.status}))});
+          if (requestedUnits === latestUnits.current && requestedFees === latestFees.current && time <= latestClock.current) setResult({date: data.date, time: data.time, rows: data.rows.map(({missing, ...row}) => ({...row, iopv_status: missing.length ? missing.map(m => `${m.code}: ${m.reason}`).join('；') + `（共 ${row.missing_count ?? missing.length} 项）` : row.status}))});
           // Missing market files are represented by null valuations and cell tooltips.
           setError(data.errors.filter(message => !isMissingMarketData(message)).join('；'));
           lastKey = key; setLoading(false);
@@ -47,7 +47,7 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
     void update();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [date, reload, code]);
-  return { valuations: result?.date === date && result.time <= clock ? result.rows : EMPTY, error, loading };
+  return { valuations: result?.date === date ? result.rows : EMPTY, error, loading, seeking: result?.date === date && result.time > clock };
 }
 
 function isMissingMarketData(message: string): boolean {

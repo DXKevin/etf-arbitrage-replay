@@ -39,6 +39,6 @@ export function useVolumeReference(code: string, date: string, clock: number, un
     void update();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [code, date, reload]);
-  const visible = data?.code === code && data.date === date && data.time <= clock ? data : null;
-  return { data: visible, pending: visible == null || visible.units !== units, error };
+  const visible = data?.code === code && data.date === date ? data : null;
+  return { data: visible, pending: visible == null || visible.units !== units || visible.time > clock, error };
 }

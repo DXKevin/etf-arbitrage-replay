@@ -19,10 +19,10 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
   const [quotes, setQuotes] = useState<QuoteSettings | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const { data: reference, pending: referencePending, error: referenceError } = useVolumeReference(code, date, clock, units, reload);
-  const { valuations, error: valuationError } = useIopv(date, clock, reload, code, units, fees);
+  const { valuations, error: valuationError, seeking: valuationSeeking } = useIopv(date, clock, reload, code, units, fees);
   const valuation = valuations.find(row => row.ts_code === code);
   const profit = valuation?.[direction === '申购' ? (fees ? 'order_premium_net_profit' : 'order_premium_profit') : (fees ? 'order_discount_net_profit' : 'order_discount_profit')];
-  const estimatePending = valuation?.order_units !== units || (!!fees && valuation?.fee_config !== fees);
+  const estimatePending = valuationSeeking || valuation?.order_units !== units || (!!fees && valuation?.fee_config !== fees);
   const unit = typeof pcf?.creation_redemption_unit === 'number' ? pcf.creation_redemption_unit : null;
   const quantity = reference?.quantity;
   const cash = reference?.cash;
@@ -60,11 +60,11 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
           <div><dt>全周期预估费用<button className="fee-setting-link" onClick={() => setFeesOpen(true)}>费用设置</button></dt><dd aria-busy={estimatePending}>{fees ? show(valuation?.[direction === '申购' ? 'order_premium_fees' : 'order_discount_fees'], 2) + ' 元' : '待配置'}</dd></div>
           <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>
       </div>
-      <div className="execution-heading"><h3>人工执行</h3><span>{execution.busy ? '处理中' : '快照撮合'}</span></div>
+      <div className="execution-heading"><h3>人工执行</h3><span>{valuationSeeking || referencePending ? '正在定位回放…' : execution.busy ? '处理中' : '快照撮合'}</span></div>
       <ExecutionQuotes key={`${code}:${direction}`} code={code} direction={direction} onChange={setQuotes}/>
       <div className="steps">{steps.map((step, i) => {
         const asset = (direction === '申购' ? i === 0 : i === 2) ? 'stock' : 'etf';
-        return <button key={step} disabled={i === 1 || execution.busy || !quotes || !pcf} title={i === 1 ? '申购赎回转换尚未接入' : '按当前报价配置提交委托'}
+        return <button key={step} disabled={i === 1 || execution.busy || estimatePending || referencePending || !quotes || !pcf} title={i === 1 ? '申购赎回转换尚未接入' : '按当前报价配置提交委托'}
           onClick={() => quotes && void execution.submit(code, units, direction, asset, quotes[asset])}><span>0{i + 1}</span>{step}</button>;
       })}</div>
     </section>

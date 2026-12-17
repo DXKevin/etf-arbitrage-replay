@@ -29,7 +29,7 @@ export function useExecution(date: string, clock: number) {
         const response = await fetch('/api/execution', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, time }) });
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || response.statusText);
-        if (latest.current.date === date) { setResult({ date, data: body }); setError(''); lastTime.current = time; }
+        if (latest.current.date === date && time <= latest.current.clock) { setResult({ date, data: body }); setError(''); lastTime.current = time; }
       } catch (e) { if (latest.current.date === date) setError(String(e)); }
       finally { inFlight.current = false; }
     };
@@ -50,8 +50,8 @@ export function useExecution(date: string, clock: number) {
     setBusy(true); try { await send(kind, fields); } finally { setBusy(false); }
   }, [send]);
   return {
-    data: result?.date === date && result.data.time <= clock ? result.data : null,
-    busy, error,
+    data: result?.date === date ? result.data : null,
+    busy: busy || (result?.date === date && result.data.time > clock), error,
     submit: (code: string, units: number, direction: string, asset: 'etf' | 'stock', rule: QuoteRule) => action('submit', { code, units, direction, asset, rule }),
     cancel: (order_id: number) => action('cancel', { order_id }),
     reset: () => action('reset'),
