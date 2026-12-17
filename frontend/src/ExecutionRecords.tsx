@@ -1,19 +1,20 @@
 import { useState } from 'react';
+import IntradayChart, { type ChartProps } from './IntradayChart';
 import { show } from './real-data';
 import { clockText } from './replay-clock';
 import type { Execution } from './useExecution';
 
-export default function ExecutionRecords({ execution }: { execution: Execution }) {
-  const [tab, setTab] = useState('委托');
+export default function ExecutionRecords({ execution, ...chart }: { execution: Execution } & ChartProps) {
+  const [tab, setTab] = useState('分时');
   const data = execution.data;
   const count = tab === '委托' ? data?.orders.length : tab === '成交' ? data?.fills.length : tab === '持仓' ? data?.positions.length : data?.logs.length;
   return <section className="panel records execution-records">
-    <div className="records-header"><div className="tabs">{['委托', '成交', '持仓', '事件日志'].map(t => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}</div>
-      <span>{count ?? 0} 条</span><button disabled={execution.busy || !data?.orders.length} onClick={() => void execution.reset()} title="清空当前回放日的委托、成交和持仓">清空执行</button>
+    <div className="records-header"><div className="tabs">{['分时', '委托', '成交', '持仓', '事件日志'].map(t => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}</div>
+      {tab !== '分时' && <><span>{count ?? 0} 条</span><button disabled={execution.busy || !data?.orders.length} onClick={() => void execution.reset()} title="清空当前回放日的委托、成交和持仓">清空执行</button></>}
     </div>
-    {!!data?.orders.length && <div className="execution-totals"><span>买入 {show(data.spent, 2)}</span><span>卖出 {show(data.received, 2)}</span><span>现金流 {show(data.cash_flow, 2)} 元</span></div>}
-    {execution.error && <div className="reference-error" role="alert">{execution.error}</div>}
-    {!count ? <div className="empty">暂无{tab}</div> : <div className="execution-scroll">
+    {tab !== '分时' && !!data?.orders.length && <div className="execution-totals"><span>买入 {show(data.spent, 2)}</span><span>卖出 {show(data.received, 2)}</span><span>现金流 {show(data.cash_flow, 2)} 元</span></div>}
+    {tab !== '分时' && execution.error && <div className="reference-error" role="alert">{execution.error}</div>}
+    {tab === '分时' ? <IntradayChart {...chart}/> : !count ? <div className="empty">暂无{tab}</div> : <div className="execution-scroll">
       {tab === '委托' && <table><thead><tr>{['编号', '时间', '证券', '方向', '限价', '数量', '已成交', '均价', '状态', '操作'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{data!.orders.map(o => <tr key={o.id}>
         <td>{o.id}</td><td>{clockText(o.time)}</td><td>{o.code}</td><td>{o.side}</td><td>{show(o.limit, 3)}</td><td>{show(o.quantity)}</td><td>{show(o.filled)}</td><td>{show(o.average, 4)}</td><td title={o.reason}>{o.status}{o.reason && <span className="order-reason"> · {o.reason}</span>}</td><td>{o.cancelable && <button disabled={execution.busy} onClick={() => void execution.cancel(o.id)}>撤单</button>}</td>
       </tr>)}</tbody></table>}

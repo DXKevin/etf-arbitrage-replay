@@ -63,6 +63,6 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
           onClick={() => quotes && void execution.submit(code, units, direction, asset, quotes[asset])}><span>0{i + 1}</span>{step}</button>;
       })}</div>
     </section>
-    <ExecutionRecords execution={execution}/>
+    <ExecutionRecords execution={execution} code={code} date={date} clock={clock} reload={reload}/>
   </>;
 }

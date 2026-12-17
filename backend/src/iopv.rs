@@ -45,6 +45,9 @@ pub async fn query(
         };
         match slot.get_or_init(|| Day::load(&base, date)) {
             Ok(day) => {
+                if params.get("series").is_some_and(|v| v == "1") {
+                    return day.series(date, params.get("code").ok_or("缺少 ETF 代码")?, clock);
+                }
                 let mut result = day.calculate(date, clock);
                 if let Some(code) = params.get("code") {
                     let units = params
@@ -295,10 +298,12 @@ struct Fund {
     cash: Option<f64>,
     basket: Vec<Value>,
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Quote {
     bid: Option<f64>,
     ask: Option<f64>,
+    last: Option<f64>,
+    has_trades: bool,
 }
 #[derive(Default)]
 struct Quotes(Vec<(u32, u64, Quote)>);
@@ -515,6 +520,8 @@ impl Day {
                     "send_time",
                     "bid_price_1",
                     "offer_price_1",
+                    "last_px",
+                    "total_volume_trade",
                     "source_row_no",
                     "base_source_row_no",
                 ],
@@ -529,6 +536,9 @@ impl Day {
                             Quote {
                                 bid: number(&r, "bid_price_1").filter(|v| *v > 0.),
                                 ask: number(&r, "offer_price_1").filter(|v| *v > 0.),
+                                last: number(&r, "last_px").filter(|v| *v > 0.),
+                                has_trades: number(&r, "total_volume_trade")
+                                    .is_some_and(|v| v > 0.),
                             },
                         ));
                     }
@@ -546,6 +556,15 @@ impl Day {
         }
         for series in quotes.values_mut() {
             series.0.sort_by_key(|r| (r.0, r.1));
+            let mut traded = false;
+            let mut last = None;
+            for (_, _, quote) in &mut series.0 {
+                traded |= quote.has_trades;
+                if traded && quote.last.is_some() {
+                    last = quote.last;
+                }
+                quote.last = last;
+            }
         }
         Ok(Self {
             funds,
@@ -554,6 +573,58 @@ impl Day {
             suspended,
             errors,
         })
+    }
+
+    fn series(&self, date: &str, code: &str, clock: u32) -> Result<Value, String> {
+        let fund = self
+            .funds
+            .iter()
+            .find(|f| f.code == code)
+            .ok_or("该 ETF 缺少当日 PCF")?;
+        let mut times: Vec<u32> = (34_200_000..=41_400_000)
+            .step_by(60_000)
+            .chain((46_800_000..=54_000_000).step_by(60_000))
+            .filter(|t| *t <= clock)
+            .collect();
+        if ((34_200_000..=41_400_000).contains(&clock)
+            || (46_800_000..=54_000_000).contains(&clock))
+            && times.last() != Some(&clock)
+        {
+            times.push(clock);
+        }
+        let points: Vec<_> = times
+            .into_iter()
+            .map(|time| {
+                let value = if fund.basket.is_empty() {
+                    None
+                } else {
+                    fund.basket
+                        .iter()
+                        .map(|r| {
+                            let code = text(r, "con_code");
+                            component(
+                                r,
+                                self.prices
+                                    .get(code)
+                                    .and_then(|p| p.at(time, self.suspended.contains(code))),
+                            )
+                            .ok()
+                        })
+                        .sum::<Option<f64>>()
+                };
+                let iopv = value
+                    .zip(fund.cash)
+                    .zip(fund.units)
+                    .map(|((v, c), u)| (v + c) / u);
+                let last = self
+                    .quotes
+                    .get(code)
+                    .and_then(|q| q.at(time))
+                    .and_then(|q| q.last);
+                json!({"time":time,"price":last,"iopv":iopv})
+            })
+            .collect();
+        Ok(json!({"code":code,"date":date,"time":clock,"points":points}))
     }
 
     fn calculate(&self, date: &str, clock: u32) -> Value {
@@ -718,10 +789,12 @@ mod tests {
         let first = Quote {
             bid: Some(3.),
             ask: Some(3.1),
+            ..Default::default()
         };
         let last = Quote {
             bid: None,
             ask: Some(3.2),
+            ..Default::default()
         };
         let quotes = Quotes(vec![(1000, 1, first), (2000, 2, first), (2000, 3, last)]);
         assert_eq!(quotes.at(999), None);
@@ -767,6 +840,8 @@ mod tests {
                     Quote {
                         bid: Some(3.),
                         ask: Some(3.1),
+                        last: Some(3.),
+                        ..Default::default()
                     },
                 )]),
             )]),
@@ -794,7 +869,42 @@ mod tests {
             row["discount_expected_profit"],
             row["adjusted_discount_expected_profit"]
         );
+        let series = day.series("2025-11-13", "test", 34_290_000).unwrap();
+        let points = series["points"].as_array().unwrap();
+        assert_eq!(points.len(), 3);
+        assert_eq!(points.last().unwrap()["time"], 34_290_000);
+        for p in points {
+            assert_eq!(
+                p["iopv"],
+                day.calculate("2025-11-13", p["time"].as_u64().unwrap() as u32)["rows"][0]["calculated_iopv"]
+            );
+            assert_eq!(p["price"], 3.);
+        }
+        assert_eq!(
+            day.series("2025-11-13", "test", 33_000_000).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            day.series("2025-11-13", "test", 45_000_000).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .len(),
+            121
+        );
+        assert_eq!(
+            day.series("2025-11-13", "test", 54_000_000).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .len(),
+            242
+        );
         day.prices.clear();
+        assert!(
+            day.series("2025-11-13", "test", 34_200_000).unwrap()["points"][0]["iopv"].is_null()
+        );
         let result = day.calculate("2025-11-13", 0);
         for field in [
             "calculated_iopv",

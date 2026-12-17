@@ -1,0 +1,15 @@
+.intraday { display:flex; flex-direction:column; flex:1; min-height:180px; overflow:hidden; }
+.intraday-legend { display:flex; align-items:center; gap:16px; padding:8px 12px 0; font-size:11px; font-variant-numeric:tabular-nums; }
+.intraday-legend time { margin-left:auto; }
+.intraday-plot { flex:1; min-height:140px; min-width:0; }
+.intraday-plot svg { display:block; }
+.intraday-plot text { font-size:10px; fill:#65776f; }
+.chart-grid { stroke:#e6ece8; stroke-dasharray:3 3; }
+.chart-price,.chart-iopv { fill:none; stroke-width:1.5; stroke-linejoin:round; }
+.chart-price { stroke:#1674b8; }
+.chart-iopv { stroke:#dc8c15; }
+.price-line { color:#1674b8; }
+.iopv-line { color:#b46c00; }
+.chart-cursor { stroke:#85978e; stroke-dasharray:4 3; }
+.dot-price { fill:#1674b8; }
+.dot-iopv { fill:#dc8c15; }
