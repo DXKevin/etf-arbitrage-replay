@@ -31,6 +31,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
   const cycleActive = cycle?.status === '执行中';
   const executionLocked = !!unfinishedCycle || execution.busy || !execution.data;
   const starting = useRef(false);
+  const [submittingCycle, setSubmittingCycle] = useState(false);
   const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回 ETF', '卖出股票篮子'];
   return <>
     {feesOpen && <FeeSettings config={fees} valuation={valuation?.fee_config === fees ? valuation : undefined} direction={direction} onClose={() => setFeesOpen(false)} onSave={value => { localStorage.setItem(FEE_STORAGE, value); setFees(value); }}/>}
@@ -75,11 +76,12 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
         <button className="primary" disabled={executionLocked || estimatePending || referencePending || !quotes || !pcf} onClick={async () => {
           if (!quotes || starting.current || executionLocked) return;
           starting.current = true;
+          setSubmittingCycle(true);
           playback.onResume();
           try {
-            await execution.startCycle(code, units, direction, quotes, fees);
-          } finally { starting.current = false; }
-        }}>一键执行</button>
+            if (!await execution.startCycle(code, units, direction, quotes, fees)) playback.onPause();
+          } finally { starting.current = false; setSubmittingCycle(false); }
+        }}>{submittingCycle ? '正在提交…' : '一键执行'}</button>
       </div>
       {cycle && <div className="execution-actions">
         {cycleActive && <button disabled={execution.busy} onClick={() => { playback.onPause(); void execution.stopCycle(cycle.id); }}>停止整轮</button>}

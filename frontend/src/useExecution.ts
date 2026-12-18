@@ -19,18 +19,19 @@ export function useExecution(date: string, clock: number) {
   const latest = useRef({ date, clock }); latest.current = { date, clock };
   const [result, setResult] = useState<{ date: string; data: ExecutionState } | null>(null);
   const history = useRef<{date: string; data: ExecutionState} | null>(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [syncError, setSyncError] = useState('');
   const [busy, setBusy] = useState(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const inFlight = useRef(false);
   const lastTime = useRef(-1);
   const send = useCallback((action: string, fields: Record<string, unknown> = {}) => {
+    const time = Math.floor(latest.current.clock);
     const request = { session, date, action, ...fields, request_id: uniqueId() };
     const run = async () => {
       if (latest.current.date !== date) return false;
       inFlight.current = true;
       try {
-        const time = Math.floor(latest.current.clock);
         const previous = history.current?.date === date ? history.current.data : null;
         const cursor = previous ? { revision: previous.history_revision, time: previous.time, fills: previous.fills.length, logs: previous.logs.length, conversions: previous.conversions.length, orders: previous.orders_signature } : {};
         const response = await fetch('/api/execution', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, time, history: cursor }) });
@@ -42,9 +43,14 @@ export function useExecution(date: string, clock: number) {
             for (const key of ['fills', 'logs', 'conversions'] as const) body[key] = body[key].length ? [...body[key], ...previous[key]] : previous[key];
           }
           history.current = {date, data: body};
-          setResult({ date, data: body }); setError(''); lastTime.current = time; }
+          setResult({ date, data: body }); setSyncError('');
+          if (action !== 'advance') setActionError('');
+          lastTime.current = time; }
         return true;
-      } catch (e) { if (latest.current.date === date) setError(String(e)); return false; }
+      } catch (e) { if (latest.current.date === date) {
+          if (action === 'advance') setSyncError(String(e));
+          else setActionError(String(e));
+        } return false; }
       finally { inFlight.current = false; }
     };
     const task = queue.current.then(run, run); queue.current = task; return task;
@@ -52,7 +58,7 @@ export function useExecution(date: string, clock: number) {
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    lastTime.current = -1; setError('');
+    lastTime.current = -1; setActionError(''); setSyncError('');
     async function poll() {
       if (!inFlight.current && Math.floor(latest.current.clock) !== lastTime.current) await send('advance');
       if (!stopped) timer = setTimeout(poll, 250);
@@ -61,11 +67,11 @@ export function useExecution(date: string, clock: number) {
     return () => { stopped = true; clearTimeout(timer); };
   }, [send]);
   const action = useCallback(async (kind: string, fields: Record<string, unknown> = {}) => {
-    setBusy(true); try { return await send(kind, fields); } finally { setBusy(false); }
+    setBusy(true); setActionError(''); try { return await send(kind, fields); } finally { setBusy(false); }
   }, [send]);
   return {
     data: result?.date === date ? result.data : null,
-    busy: busy || (result?.date === date && result.data.time > clock), error,
+    busy: busy || (result?.date === date && result.data.time > clock), error: actionError || syncError,
     submit: (code: string, units: number, direction: string, asset: 'etf' | 'stock', rule: QuoteRule) => action('submit', { code, units, direction, asset, rule }),
     convert: (code: string, units: number, direction: string, fees: string | null) => action('convert', { code, units, direction, fees }),
     startCycle: (code: string, units: number, direction: string, quotes: QuoteSettings, fees: string | null) => action('start_cycle', { code, units, direction, quotes, fees }),
