@@ -25,16 +25,16 @@ export default function IntradayChart({ code, date, clock, reload, onSeek, onPau
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>, previous = -1;
+    let timer: ReturnType<typeof setTimeout>, previous = -1, lastFetch = 0;
     setData(null); setError(''); setHover(null); setScrub(null);
     async function update() {
       const time = Math.floor(latest.current / 1000) * 1000;
-      if (time !== previous) {
+      if (time !== previous || Date.now() - lastFetch >= 10_000) {
         try {
           const response = await fetch('/api/iopv?' + new URLSearchParams({ series: '1', code, date, time: String(time) }), { signal: controller.signal });
           const body = await response.json();
           if (!response.ok) throw new Error(body.error || response.statusText);
-          if (!controller.signal.aborted) { setData(body); setError(''); previous = time; }
+          if (!controller.signal.aborted) { setData(body); setError(''); previous = time; lastFetch = Date.now(); }
         } catch (e) { if (!controller.signal.aborted) setError(String(e)); }
       }
       if (!controller.signal.aborted) timer = setTimeout(update, 500);
