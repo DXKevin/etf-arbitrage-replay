@@ -1,3 +1,4 @@
+import ReplayDatePicker from './ReplayDatePicker';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { tradingTime, advanceTradingClock } from './trading-clock';
 import VirtualEtfTable from './VirtualEtfTable';
@@ -11,8 +12,39 @@ import { useReplayBuffer } from './useReplayBuffer';
 import RealTradePanel from './RealTradePanel';
 import { dataset, read, show, isMissingData, type Row } from './real-data';
 
+let calendar: Promise<Row[]> | null = null;
+function tradingCalendar() {
+  if (!calendar) calendar = read('tushare.cn.stock.trade_cal', { exchange: 'SSE' }).catch(error => { calendar = null; throw error; });
+  return calendar;
+}
+
 export default function RealApp() {
-  const [date, setDate] = useState(() => new URLSearchParams(window.location.search).get('date') || '2025-11-13');
+  const [initialDate] = useState(() => new URLSearchParams(window.location.search).get('date') || '2025-11-13');
+  const [date, setDate] = useState<string | null>(null);
+  const [notice, setNotice] = useState('正在检查交易日历…');
+  const request = useRef(0);
+  const mounted = useRef(true);
+  const choose = useCallback(async (value: string) => {
+    const id = ++request.current;
+    setNotice('正在检查交易日历…');
+    try {
+      const rows = await tradingCalendar();
+      if (!mounted.current || id !== request.current) return false;
+      const day = rows.find(row => row.cal_date === value);
+      if (!day) { setNotice(`交易日历未覆盖 ${value}，未加载数据。`); return false; }
+      if (Number(day.is_open) !== 1) { setNotice(`${value} 不是交易日，请选择其他日期。`); return false; }
+      setDate(value); setNotice(''); return true;
+    } catch {
+      if (mounted.current && id === request.current) setNotice('交易日历读取失败，未加载数据，请重新选择日期重试。');
+      return false;
+    }
+  }, []);
+  useEffect(() => { mounted.current = true; void choose(initialDate); return () => {mounted.current = false; ++request.current;}; }, [choose, initialDate]);
+  if (!date) return <div className="shell real-app"><main><header className="workspace-topbar"><strong>ETF 套利回放</strong></header><div className="date-gate"><ReplayDatePicker date={initialDate} onDate={value => void choose(value)}/><span role="status">{notice}</span></div></main></div>;
+  return <RealWorkspace date={date} onDate={choose} notice={notice}/>;
+}
+
+function RealWorkspace({ date, onDate, notice }: { date: string; onDate: (date: string) => Promise<boolean>; notice: string }) {
   const [basic, setBasic] = useState<Row[]>([]), [pcfs, setPcfs] = useState<Row[]>([]);
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('etf') || '510300.SH'), [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true), [errors, setErrors] = useState<string[]>([]);
@@ -30,7 +62,7 @@ export default function RealApp() {
   const seek = useCallback((time: number) => { setPlaying(false); setPendingSeek(tradingTime(time)); }, []);
   const pause = useCallback(() => setPlaying(false), []);
   const resume = useCallback(() => setPlaying(true), []);
-  const changeDate = useCallback((value: string) => { if (!value) return; setDate(value); setPlaying(false); setPendingSeek(null); setClock(34200000); }, []);
+  const changeDate = useCallback(async (value: string) => { if (!value || value === date) return; setPlaying(false); if (await onDate(value)) { setPendingSeek(null); setClock(34200000); } }, [date, onDate]);
   const togglePlaying = useCallback(() => { if (clock >= 54000000) setClock(34200000); setPlaying(v => !v); }, [clock]);
   const execution = useExecution(date, clock, ready && pendingSeek == null);
   const { codes: favorites, onlyFavorites, toggleFavorite, setOnlyFavorites } = useWatchlist();
@@ -116,6 +148,7 @@ export default function RealApp() {
   return <div className="shell real-app">
     <main>
       <header className="workspace-topbar"><strong>ETF 套利回放</strong></header>
+      {notice && <div className="no-date-data" role="status">{notice}</div>}
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
       {buffer?.error && !isMissingData(buffer.error) && <div role="alert" className="data-error">行情缓冲：{buffer.error}</div>}
       {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}

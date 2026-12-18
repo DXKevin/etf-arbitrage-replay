@@ -130,3 +130,5 @@ footer { padding-top: 6px; }
 .calendar-days button[aria-pressed=true] {background:#087a54;color:white;}
 .calendar-cancel {display:block;margin:6px 0 0 auto;border:0;background:white;color:#526b62;cursor:pointer;}
 .no-date-data {padding:7px 10px;background:#f3f5f2;color:#526b62;border-bottom:1px solid #dce2de;font-size:12px;}
+
+.date-gate {display:flex;align-items:center;gap:12px;padding:12px;font-size:12px;}
