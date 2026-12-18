@@ -261,6 +261,7 @@ struct Fill {
 }
 #[derive(Clone)]
 enum Action {
+    Automation(Option<cycles::Automation>),
     Submit(Vec<Spec>),
     Cancel(u64),
     Convert(Conversion),
@@ -274,6 +275,7 @@ struct Command {
 }
 #[derive(Default)]
 struct Runtime {
+    automation: Option<cycles::Automation>,
     settlements: Vec<settlement::Settlement>,
     capital: account::Capital,
     last_prices: HashMap<String, u64>,
@@ -406,6 +408,12 @@ impl Runtime {
     }
     fn apply(&mut self, command: &Command) {
         match &command.action {
+            Action::Automation(value) => {
+                self.automation = value.clone();
+                if let Some(auto) = self.automation.as_mut() {
+                    auto.enabled_at = command.time;
+                }
+            }
             Action::Submit(specs) => {
                 for spec in specs {
                     let reason = spec
@@ -498,7 +506,7 @@ impl Runtime {
             *frozen.entry(&o.spec.code).or_default() += o.spec.quantity - o.filled;
         }
         let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":frozen.get(code.as_str()).copied().unwrap_or(0),"available":qty.saturating_sub(frozen.get(code.as_str()).copied().unwrap_or(0))})).collect();
-        json!({"account":self.account_view(),"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().skip(conversion_start).rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().skip(log_start).rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
+        json!({"automation":self.automation.as_ref().map(|a|a.view()),"account":self.account_view(),"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().skip(conversion_start).rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().skip(log_start).rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
     }
 }
 
@@ -638,7 +646,7 @@ impl Session {
             if c.time > target {
                 break;
             }
-            events.push((c.time, 1, String::new(), i));
+            events.push((c.time, 2, String::new(), i));
         }
         // Fixed minute boundaries give the same curve when jumping or playing frame by frame.
         for time in (34_200_000..=41_400_000)
@@ -646,7 +654,19 @@ impl Session {
             .chain((46_800_000..=54_000_000).step_by(60_000))
         {
             if time <= target && (!self.started || time > self.clock) {
-                events.push((time, 2, String::new(), 0));
+                events.push((time, 3, String::new(), 0));
+            }
+        }
+        if self.runtime.automation.is_some()
+            || self
+                .commands
+                .iter()
+                .any(|c| matches!(c.action, Action::Automation(Some(_))))
+        {
+            for time in (34_200_000..54_000_000).step_by(1000) {
+                if continuous(time) && time <= target && (!self.started || time > self.clock) {
+                    events.push((time, 1, String::new(), 0));
+                }
             }
         }
         events.sort();
@@ -661,7 +681,7 @@ impl Session {
                     .books
                     .insert(code.clone(), (i, self.markets[&code].frames[i].clone()));
                 self.runtime.match_code(&code, time);
-            } else if kind == 1 {
+            } else if kind == 2 {
                 // Live requests advance through this instant before appending their command.
                 self.runtime.run_requotes(time, true);
                 self.runtime.apply(&self.commands[i]);
@@ -672,7 +692,12 @@ impl Session {
             if events.peek().is_none_or(|next| next.0 != time) {
                 self.runtime.run_requotes(time, true);
             }
-            if kind == 2 {
+            if kind == 1 {
+                // Automation observes all quotes and due requotes before user commands at this instant.
+                self.runtime.run_requotes(time, true);
+                self.runtime.tick_automation(time);
+            }
+            if kind == 3 {
                 self.pnl.insert(time, self.pnl_value());
             }
         }
@@ -923,6 +948,18 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         if s.requests.contains(request) {
             return Ok(s.response(&body));
         }
+        if s.runtime.automation.is_some()
+            && [
+                "submit",
+                "convert",
+                "start_cycle",
+                "retry",
+                "configure_automation",
+            ]
+            .contains(&action)
+        {
+            return Err("请先关闭自动化，再进行手动操作或修改配置".into());
+        }
         match action {
             "configure_account" => {
                 if !s.commands.is_empty() || s.opening.is_some() {
@@ -1026,6 +1063,18 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                     });
                 }
                 s.append(Action::Submit(specs));
+            }
+            "configure_automation" => {
+                let threshold = number(&body, "threshold")
+                    .filter(|v| v.is_finite())
+                    .ok_or("请填写溢价率阈值")?;
+                let spec = s.prepare_cycle(base, date, time, &body)?;
+                s.append(Action::Automation(Some(cycles::Automation::new(
+                    spec, threshold,
+                ))));
+            }
+            "disable_automation" => {
+                s.append(Action::Automation(None));
             }
             "start_cycle" => {
                 let spec = s.prepare_cycle(base, date, time, &body)?;

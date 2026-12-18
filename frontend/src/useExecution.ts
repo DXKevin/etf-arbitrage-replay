@@ -7,7 +7,7 @@ type Conversion = { date: string; id: number; time: number; code: string; direct
 type Cycle = { id: number; code: string; direction: string; units: number; phase: number; status: string; message: string; started: number; updated: number };
 type CashSubstitution = { id: string; origin_date: string; due_date: string; etf: string; code: string; direction: string; quantity: number; base: number; margin: number; prepaid: number; close: number | null; final_amount: number | null; adjustment: number | null; status: string };
 type Account = { cash_substitutions: CashSubstitution[]; pending_substitution_value: number; initial_capital: number; cash_balance: number; frozen_cash: number; available_cash: number; market_value: number | null; equity: number | null; pnl: number | null; missing_prices: number; configurable: boolean; pending_settlements: { date: string; id: number; time: number; code: string; direction: string; units: number; estimated_cash_component: number; final_cash_component: number | null; cash_adjustment: number | null; status: string }[] };
-type ExecutionState = { orders_signature?: string; orders_unchanged?: boolean; history_mode?: 'append' | 'replace'; history_revision?: number; pnl_series: { time: number; pnl: number | null }[]; account: Account; cycles: Cycle[]; conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
+type ExecutionState = { automation?: { code: string; direction: string; units: number; threshold: number; rounds: number; signal: number | null; error: string | null } | null; orders_signature?: string; orders_unchanged?: boolean; history_mode?: 'append' | 'replace'; history_revision?: number; pnl_series: { time: number; pnl: number | null }[]; account: Account; cycles: Cycle[]; conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
 const uniqueId = () => `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')}`;
 
 export function useExecution(date: string, clock: number, ready = true) {
@@ -75,6 +75,8 @@ export function useExecution(date: string, clock: number, ready = true) {
     submit: (code: string, units: number, direction: string, asset: 'etf' | 'stock', rule: QuoteRule) => action('submit', { code, units, direction, asset, rule }),
     convert: (code: string, units: number, direction: string, fees: string | null) => action('convert', { code, units, direction, fees }),
     startCycle: (code: string, units: number, direction: string, quotes: QuoteSettings, fees: string | null) => action('start_cycle', { code, units, direction, quotes, fees }),
+    configureAutomation: (code: string, units: number, direction: string, threshold: number, quotes: QuoteSettings, fees: string | null) => action('configure_automation', { code, units, direction, threshold, quotes, fees }),
+    disableAutomation: () => action('disable_automation'),
     stopCycle: (cycle_id: number) => action('stop_cycle', { cycle_id }),
     retry: (order_id: number) => action('retry', { order_id }),
     cancel: (order_id: number) => action('cancel', { order_id }),

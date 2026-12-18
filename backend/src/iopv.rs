@@ -25,6 +25,9 @@ pub async fn query(
             .filter(|t| *t < 86_400_000)
             .ok_or("无效回放时间")?;
         crate::replay_buffer::with_day(&base, date, clock, |day| {
+            if let Some(kind) = params.get("limits") {
+                return day.limit_details(params.get("code").ok_or("缺少 ETF 代码")?, clock, kind);
+            }
             if params.get("series").is_some_and(|v| v == "1") {
                 return day.series(date, params.get("code").ok_or("缺少 ETF 代码")?, clock);
             }
@@ -456,6 +459,10 @@ impl Day {
                 &[
                     "ts_code",
                     "con_code",
+                    "con_name",
+                    "exchange",
+                    "cpr",
+                    "rdr",
                     "qty",
                     "sub_flag",
                     "sca",
@@ -784,6 +791,81 @@ impl Day {
         )
     }
 
+    pub(crate) fn signal(&self, code: &str, clock: u32) -> Option<f64> {
+        let f = self.funds.iter().find(|f| f.code == code)?;
+        if f.basket.is_empty() {
+            return None;
+        }
+        let mut value = 0.;
+        for r in &f.basket {
+            let code = text(r, "con_code");
+            value += component(
+                r,
+                self.prices
+                    .get(code)
+                    .and_then(|p| p.at(clock, self.suspended.contains(code))),
+            )
+            .ok()?;
+        }
+        premium_rate(
+            self.quotes.get(code)?.at(clock)?.last,
+            Some((value + f.cash?) / f.units?),
+        )
+    }
+    fn limit_details(&self, code: &str, clock: u32, kind: &str) -> Result<Value, String> {
+        if !["up", "down", "unknown"].contains(&kind) {
+            return Err("未知分类".into());
+        }
+        let fund = self
+            .funds
+            .iter()
+            .find(|f| f.code == code)
+            .ok_or("缺少 ETF 篮子")?;
+        let mut seen = HashSet::new();
+        let rows: Vec<_> = fund
+            .basket
+            .iter()
+            .filter_map(|r| {
+                let code = text(r, "con_code");
+                if !number(r, "qty").is_some_and(|q| q > 0.)
+                    || code.is_empty()
+                    || !seen.insert(code)
+                    || self.suspended.contains(code)
+                {
+                    return None;
+                }
+                let p = self.prices.get(code);
+                let state = p.and_then(|p| p.limit_state(clock));
+                let matches = match kind {
+                    "up" => state.is_some_and(|s| s.0),
+                    "down" => state.is_some_and(|s| s.1),
+                    _ => state.is_none(),
+                };
+                if !matches {
+                    return None;
+                }
+                let mut row = r.clone();
+                row["last"] = json!(p.and_then(|p| {
+                    p.ticks
+                        .iter()
+                        .rev()
+                        .find(|(t, _)| *t <= clock)
+                        .map(|(_, v)| *v)
+                }));
+                row["up_limit"] = json!(p.and_then(|p| p.limits.map(|v| v.0)));
+                row["down_limit"] = json!(p.and_then(|p| p.limits.map(|v| v.1)));
+                row["reason"] = json!(if p.and_then(|p| p.limits).is_none() {
+                    "缺少涨跌停价"
+                } else if state.is_none() {
+                    "当前时刻无成交价"
+                } else {
+                    ""
+                });
+                Some(row)
+            })
+            .collect();
+        Ok(json!({"code":code,"time":clock,"rows":rows}))
+    }
     fn calculate(&self, date: &str, clock: u32) -> Value {
         let prices: HashMap<_, _> = self
             .prices
@@ -1066,6 +1148,18 @@ mod tests {
         };
         let result = day.calculate("2025-11-13", 1000);
         assert_eq!(result["rows"][0]["basket_limit_up"], 1);
+        let up = day.limit_details(&day.funds[0].code, 1000, "up").unwrap();
+        assert_eq!(up["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(up["rows"][0]["con_code"], "A");
+        assert_eq!(up["rows"][0]["last"], 11.);
+        let unknown = day
+            .limit_details(&day.funds[0].code, 999, "unknown")
+            .unwrap();
+        assert_eq!(unknown["rows"].as_array().unwrap().len(), 3);
+        assert!(
+            day.limit_details(&day.funds[0].code, 1000, "invalid")
+                .is_err()
+        );
         assert_eq!(result["rows"][0]["basket_limit_down"], 1);
         assert_eq!(result["rows"][0]["basket_limit_unknown"], 1);
         assert_eq!(

@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import { Settings } from 'lucide-react';
+import BasketLimitsDialog from './BasketLimitsDialog';
 import FeeSettings, { savedFees, FEE_STORAGE } from './FeeSettings';
 import { show, type Row } from './real-data';
 import EtfDetailsDialog from './EtfDetailsDialog';
@@ -13,6 +15,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
   code: string; date: string; name: string; pcf?: Row; clock: number; reload: number; execution: Execution;
 } & ChartProps) {
   const [fees, setFees] = useState(savedFees);
+  const [limitKind, setLimitKind] = useState<string | null>(null);
   const [feesOpen, setFeesOpen] = useState(false);
   const [direction, setDirection] = useState('申购');
   const [units, setUnits] = useState(1);
@@ -29,7 +32,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
   const unfinishedCycle = execution.data?.cycles?.find(c => c.status !== '已完成');
   const cycle = unfinishedCycle ?? execution.data?.cycles?.find(c => c.code === code);
   const cycleActive = cycle?.status === '执行中';
-  const executionLocked = !!unfinishedCycle || execution.busy || !execution.data;
+  const executionLocked = !!execution.data?.automation || !!unfinishedCycle || execution.busy || !execution.data;
   const starting = useRef(false);
   const [submittingCycle, setSubmittingCycle] = useState(false);
   const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回 ETF', '卖出股票篮子'];
@@ -42,6 +45,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
     return '';
   };
   return <>
+    {limitKind && <BasketLimitsDialog code={code} date={date} clock={clock} kind={limitKind} onClose={() => setLimitKind(null)}/>}
     {feesOpen && <FeeSettings config={fees} valuation={valuation?.fee_config === fees ? valuation : undefined} direction={direction} onClose={() => setFeesOpen(false)} onSave={value => { localStorage.setItem(FEE_STORAGE, value); setFees(value); }}/>}
     {detailsOpen && <EtfDetailsDialog code={code} date={date} onClose={() => setDetailsOpen(false)}/>}
     <section className="panel trade real-trade">
@@ -71,8 +75,8 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
         <dl>
           <div><dt>申赎篮子估值</dt><dd aria-busy={estimatePending}>{show(valuation?.order_basket_value, 2)} 元</dd></div>
           <div><dt>预估现金差额 × 单位数</dt><dd aria-busy={referencePending} title={referencePending ? "正在更新现金差额" : undefined}>{show(cash)} 元</dd></div>
-          <div><dt>全周期预估费用<button className="fee-setting-link" disabled={executionLocked} onClick={() => setFeesOpen(true)}>费用设置</button></dt><dd aria-busy={estimatePending}>{fees ? show(valuation?.[direction === '申购' ? 'order_premium_fees' : 'order_discount_fees'], 2) + ' 元' : '待配置'}</dd></div>
-          <div><dt>当前篮子</dt><dd className="basket-limit-counts"><span className="profit-gain">涨停 {show(valuation?.basket_limit_up)} 只</span><span className="profit-loss">跌停 {show(valuation?.basket_limit_down)} 只</span>{typeof valuation?.basket_limit_unknown === 'number' && valuation.basket_limit_unknown > 0 && <span title="缺少当日涨跌停价或回放时刻尚无成交价">未知 {show(valuation.basket_limit_unknown)} 只</span>}</dd></div>
+          <div><dt>全周期预估费用<button className="fee-setting-link" disabled={executionLocked} aria-label="费用设置" title="费用设置" onClick={() => setFeesOpen(true)}><Settings size={14}/></button></dt><dd aria-busy={estimatePending}>{fees ? show(valuation?.[direction === '申购' ? 'order_premium_fees' : 'order_discount_fees'], 2) + ' 元' : '待配置'}</dd></div>
+          <div><dt>当前篮子</dt><dd className="basket-limit-counts">{(['up', 'down', 'unknown'] as const).map((kind, i) => <button key={kind} className={i === 0 ? 'profit-gain' : i === 1 ? 'profit-loss' : ''} onClick={() => setLimitKind(kind)}>{['涨停', '跌停', '未知'][i]} {show(valuation?.['basket_limit_' + kind])} 只</button>)}</dd></div>
           <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>
       </div>
       <div className="execution-heading"><h3>人工执行</h3><span>{valuationSeeking || referencePending ? '正在定位回放…' : execution.busy ? '处理中' : '快照撮合'}</span></div>
@@ -103,6 +107,6 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
       {execution.error && <div className="reference-error" role="alert">{execution.error}</div>}
       {execution.data?.conversions?.[0]?.code === code && (!cycle || execution.data.conversions[0].time > cycle.started) && <div className="execution-conversion-status" role="status">{execution.data.conversions[0].direction} {execution.data.conversions[0].status}{execution.data.conversions[0].reason && ` · ${execution.data.conversions[0].reason}`}</div>}
     </section>
-    <ExecutionRecords execution={execution} code={code} date={date} clock={clock} reload={reload} {...playback}/>
+    <ExecutionRecords direction={direction} onDirection={setDirection} fees={fees} quotes={quotes} execution={execution} code={code} date={date} clock={clock} reload={reload} {...playback}/>
   </>;
 }

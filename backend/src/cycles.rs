@@ -344,6 +344,43 @@ mod tests {
         );
         s
     }
+    #[test]
+    fn automation_threshold_lock_disable_and_stable_ids() {
+        let mut s = session();
+        s.advance(T);
+        let body = json!({"code":"ETF.SH","direction":"申购","units":1,"quotes":{"etf":{"mode":"latest"},"stock":{"mode":"latest"}}});
+        let spec = s.prepare_cycle("test", "2025-11-13", T, &body).unwrap();
+        let auto = Automation::new(spec, 0.2);
+        assert!(auto.triggered(0.2));
+        assert!(!auto.triggered(0.19));
+        let mut discount = auto.clone();
+        discount.template.create = false;
+        discount.threshold = -0.2;
+        assert!(discount.triggered(-0.3));
+        assert!(!discount.triggered(-0.1));
+        s.runtime.automation = Some(auto.clone());
+        s.runtime.tick_automation_with(T, |_| Ok(None));
+        s.runtime.tick_automation_with(T, |_| Ok(Some(0.1)));
+        assert!(s.runtime.orders.is_empty());
+        s.runtime.tick_automation_with(T, |_| Ok(Some(0.2)));
+        assert_eq!(s.runtime.cycles.len(), 1);
+        let id = s.runtime.cycles[0].spec.id;
+        s.runtime
+            .tick_automation_with(T + 1000, |_| panic!("must not evaluate another cycle"));
+        assert_eq!(s.runtime.cycles.len(), 1);
+        s.append(Action::Automation(None));
+        s.advance(T + 3000);
+        assert_eq!(s.runtime.cycles[0].status, "已完成");
+        assert!(s.runtime.automation.is_none());
+        let mut replay = session();
+        replay.advance(T);
+        replay.runtime.automation = Some(auto);
+        replay.runtime.tick_automation_with(T, |_| Ok(Some(0.2)));
+        assert_eq!(replay.runtime.cycles[0].spec.id, id);
+        replay
+            .runtime
+            .tick_automation_with(42_000_000, |_| panic!("lunch must not evaluate"));
+    }
     fn start(s: &mut Session, create: bool) {
         s.advance(T);
         let request = json!({"code":"ETF.SH","direction":if create {"申购"}else{"赎回"},"units":1,"quotes":{"etf":{"mode":"latest"},"stock":{"mode":"latest"}}});
@@ -509,5 +546,95 @@ mod tests {
         bad.advance(T);
         assert!(bad.prepare_cycle("test", "2025-11-13", T, &body).is_err());
         assert!(bad.runtime.orders.is_empty());
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Automation {
+    pub(super) enabled_at: u32,
+    template: CycleSpec,
+    threshold: f64,
+    rounds: u64,
+    signal: Option<f64>,
+    error: Option<String>,
+}
+impl Automation {
+    pub(super) fn new(template: CycleSpec, threshold: f64) -> Self {
+        Self {
+            enabled_at: 0,
+            template,
+            threshold,
+            rounds: 0,
+            signal: None,
+            error: None,
+        }
+    }
+    pub(super) fn view(&self) -> Value {
+        json!({"code":self.template.code,"direction":if self.template.create {"申购"}else{"赎回"},"units":self.template.units,"threshold":self.threshold,"rounds":self.rounds,"signal":self.signal,"error":self.error})
+    }
+    fn triggered(&self, signal: f64) -> bool {
+        if self.template.create {
+            signal >= self.threshold
+        } else {
+            signal <= self.threshold
+        }
+    }
+}
+impl Runtime {
+    pub(super) fn tick_automation(&mut self, time: u32) {
+        self.tick_automation_with(time, |auto| {
+            crate::replay_buffer::with_day(&auto.template.base, &auto.template.date, time, |day| {
+                Ok(day.signal(&auto.template.code, time))
+            })
+        });
+    }
+    fn tick_automation_with(
+        &mut self,
+        time: u32,
+        signal: impl FnOnce(&Automation) -> Result<Option<f64>, String>,
+    ) {
+        if !continuous(time) || self.cycle_unfinished() || self.orders.iter().any(|o| o.active()) {
+            return;
+        }
+        let Some(mut auto) = self.automation.take() else {
+            return;
+        };
+        if auto.error.is_some() || time <= auto.enabled_at {
+            self.automation = Some(auto);
+            return;
+        }
+        match signal(&auto) {
+            Ok(signal) => auto.signal = signal,
+            Err(error) => {
+                auto.error = Some(error);
+                self.automation = Some(auto);
+                return;
+            }
+        }
+        if auto.signal.is_some_and(|s| auto.triggered(s)) {
+            let mut spec = auto.template.clone();
+            // Disjoint from manual IDs, stable across rewind and independent of polling speed.
+            let base = 1_000_000_000_000 + time as u64 * 10_000;
+            spec.id = base;
+            for (i, order) in spec
+                .first
+                .iter_mut()
+                .chain(spec.last.iter_mut())
+                .enumerate()
+            {
+                order.id = base + i as u64 + 1;
+                order.batch = base;
+                order.limit =
+                    quoted_price(self.books.get(&order.code).map(|(_, f)| f), &order.rule);
+            }
+            spec.conversion_id = base + spec.first.len() as u64 + spec.last.len() as u64 + 1;
+            auto.rounds += 1;
+            self.apply(&Command {
+                time,
+                action: Action::StartCycle(spec),
+            });
+            self.tick_cycles(time);
+        }
+        self.automation = Some(auto);
     }
 }

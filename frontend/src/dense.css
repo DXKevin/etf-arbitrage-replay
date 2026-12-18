@@ -105,3 +105,14 @@ footer { padding-top: 6px; }
 .cycle-progress-message { margin-left: 8px; color: #526259; }
 
 .basket-limit-counts { display: flex; justify-content: flex-end; gap: 12px; }
+
+.real-trade .fee-setting-link {display:inline-flex;vertical-align:middle;align-items:center;}
+.real-trade .basket-limit-counts button {border:0;background:none;padding:0;font-size:inherit;cursor:pointer;}
+.real-trade .basket-limit-counts button:hover {text-decoration:underline;}
+.basket-limits-dialog {width:min(1300px,94vw);height:min(600px,80vh);}
+.basket-limits-content {display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;}
+.automation-panel {padding:12px;overflow:auto;font-size:12px;line-height:2;}
+.automation-config {display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;}
+.automation-config label {display:flex;align-items:center;gap:5px;}
+.automation-config input {width:80px;}
+.automation-config select,.automation-config input {padding:4px;border:1px solid #cbd8d3;background:white;}
