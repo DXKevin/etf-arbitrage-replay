@@ -72,6 +72,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
           <div><dt>申赎篮子估值</dt><dd aria-busy={estimatePending}>{show(valuation?.order_basket_value, 2)} 元</dd></div>
           <div><dt>预估现金差额 × 单位数</dt><dd aria-busy={referencePending} title={referencePending ? "正在更新现金差额" : undefined}>{show(cash)} 元</dd></div>
           <div><dt>全周期预估费用<button className="fee-setting-link" disabled={executionLocked} onClick={() => setFeesOpen(true)}>费用设置</button></dt><dd aria-busy={estimatePending}>{fees ? show(valuation?.[direction === '申购' ? 'order_premium_fees' : 'order_discount_fees'], 2) + ' 元' : '待配置'}</dd></div>
+          <div><dt>当前篮子</dt><dd className="basket-limit-counts"><span className="profit-gain">涨停 {show(valuation?.basket_limit_up)} 只</span><span className="profit-loss">跌停 {show(valuation?.basket_limit_down)} 只</span>{typeof valuation?.basket_limit_unknown === 'number' && valuation.basket_limit_unknown > 0 && <span title="缺少当日涨跌停价或回放时刻尚无成交价">未知 {show(valuation.basket_limit_unknown)} 只</span>}</dd></div>
           <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>
       </div>
       <div className="execution-heading"><h3>人工执行</h3><span>{valuationSeeking || referencePending ? '正在定位回放…' : execution.busy ? '处理中' : '快照撮合'}</span></div>

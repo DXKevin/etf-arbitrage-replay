@@ -287,11 +287,20 @@ pub(crate) fn millis(row: &Value) -> Option<u32> {
 
 #[derive(Default)]
 struct Prices {
+    limits: Option<(f64, f64)>,
     reference: Option<f64>,
     ticks: Vec<(u32, f64)>,
     has_feed: bool,
 }
 impl Prices {
+    fn limit_state(&self, clock: u32) -> Option<(bool, bool)> {
+        let (up, down) = self.limits?;
+        let index = self.ticks.partition_point(|(time, _)| *time <= clock);
+        let last = self.ticks.get(index.checked_sub(1)?)?.1;
+        // Compare in price units, avoiding binary floating point differences.
+        let units = |value: f64| (value * 1_000_000.).round() as i64;
+        Some((units(last) == units(up), units(last) == units(down)))
+    }
     fn at(&self, clock: u32, suspended: bool) -> Option<f64> {
         let index = self.ticks.partition_point(|(time, _)| *time <= clock);
         if index > 0 {
@@ -468,10 +477,28 @@ impl Day {
         let mut prices: HashMap<String, Prices> = HashMap::new();
         for fund in &funds {
             for r in &fund.basket {
-                if !text(r, "sub_flag").ends_with("必须") && number(r, "qty") != Some(0.) {
+                if number(r, "qty").is_some_and(|q| q > 0.) {
                     prices.entry(text(r, "con_code").into()).or_default();
                 }
             }
+        }
+        if let Err(e) = visit(
+            &client,
+            "tushare.cn.stock.stk_limit",
+            date,
+            &["ts_code", "trade_date", "up_limit", "down_limit"],
+            |r| {
+                if text(&r, "trade_date") != date {
+                    return;
+                }
+                if let Some(p) = prices.get_mut(text(&r, "ts_code")) {
+                    p.limits = number(&r, "up_limit")
+                        .zip(number(&r, "down_limit"))
+                        .filter(|(up, down)| *down > 0. && *up > *down);
+                }
+            },
+        ) {
+            errors.push(e);
         }
         // daily.pre_close is the ex-rights reference, not today's close or a historical adjusted series.
         if let Err(e) = visit(
@@ -708,6 +735,17 @@ impl Day {
             .map(|(code, p)| (code.as_str(), p.at(clock, self.suspended.contains(code))))
             .collect();
         let rows: Vec<_> = self.funds.iter().map(|f| {
+            let mut seen = HashSet::new();
+            let (mut limit_up, mut limit_down, mut limit_unknown) = (0, 0, 0);
+            for r in &f.basket {
+                let code = text(r, "con_code");
+                if !number(r, "qty").is_some_and(|qty| qty > 0.) || code.is_empty() || !seen.insert(code) { continue; }
+                if self.suspended.contains(code) { continue; }
+                match self.prices.get(code).and_then(|p| p.limit_state(clock)) {
+                    Some((up, down)) => { limit_up += usize::from(up); limit_down += usize::from(down); }
+                    None => limit_unknown += 1,
+                }
+            }
             let mut missing = vec![];
             let mut value = 0.;
             let mut physical = Some(0.);
@@ -725,7 +763,7 @@ impl Day {
             let quote = self.quotes.get(&f.code).and_then(|q| q.at(clock));
             let (premium, discount) = profits(iopv, f.units, quote);
             let (adjusted_premium, adjusted_discount) = profits(adjusted_iopv, f.units, quote);
-            json!({"ts_code":f.code,"calculated_iopv":iopv,"adjusted_iopv":adjusted_iopv,
+            json!({"ts_code":f.code,"basket_limit_up":if f.basket.is_empty(){None}else{Some(limit_up)},"basket_limit_down":if f.basket.is_empty(){None}else{Some(limit_down)},"basket_limit_unknown":limit_unknown,"calculated_iopv":iopv,"adjusted_iopv":adjusted_iopv,
                 "premium_rate":premium_rate(quote.and_then(|q|q.last), iopv),
                 "calculated_cash_component":estimated_cash,"premarket_cash_component":f.cash,
                 "premium_expected_profit":premium,"discount_expected_profit":discount,
@@ -843,11 +881,79 @@ mod tests {
         );
     }
     #[test]
+    fn basket_limits_count_unique_components_and_report_unknown() {
+        let mut day = Day {
+            funds: vec![Fund {
+                code: "ETF".into(),
+                units: Some(100.),
+                cash: Some(0.),
+                basket: vec![
+                    json!({"con_code":"A","qty":1}),
+                    json!({"con_code":"A","qty":2}),
+                    json!({"con_code":"B","qty":1,"sub_flag":"必须","sca":9}),
+                    json!({"con_code":"C","qty":1}),
+                    json!({"con_code":"D","qty":0}),
+                ],
+            }],
+            prices: HashMap::from([
+                (
+                    "A".into(),
+                    Prices {
+                        limits: Some((11., 9.)),
+                        ticks: vec![(1000, 11.)],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "B".into(),
+                    Prices {
+                        limits: Some((11., 9.)),
+                        ticks: vec![(1000, 9.)],
+                        ..Default::default()
+                    },
+                ),
+            ]),
+            quotes: HashMap::new(),
+            suspended: HashSet::new(),
+            errors: vec![],
+        };
+        let result = day.calculate("2025-11-13", 1000);
+        assert_eq!(result["rows"][0]["basket_limit_up"], 1);
+        assert_eq!(result["rows"][0]["basket_limit_down"], 1);
+        assert_eq!(result["rows"][0]["basket_limit_unknown"], 1);
+        assert_eq!(
+            day.calculate("2025-11-13", 999)["rows"][0]["basket_limit_unknown"],
+            3
+        );
+        day.suspended.insert("A".into());
+        assert_eq!(
+            day.calculate("2025-11-13", 1000)["rows"][0]["basket_limit_up"],
+            0
+        );
+    }
+    #[test]
+    fn price_limits_follow_clock_without_reference_or_future_prices() {
+        let mut p = Prices {
+            limits: Some((11., 9.)),
+            reference: Some(11.),
+            ticks: vec![(1000, 11.), (2000, 10.), (3000, 9.)],
+            has_feed: true,
+        };
+        assert_eq!(p.limit_state(999), None);
+        assert_eq!(p.limit_state(1000), Some((true, false)));
+        assert_eq!(p.limit_state(2000), Some((false, false)));
+        assert_eq!(p.limit_state(3000), Some((false, true)));
+        assert_eq!(p.limit_state(1500), Some((true, false)));
+        p.limits = None;
+        assert_eq!(p.limit_state(3000), None);
+    }
+    #[test]
     fn seeking_never_uses_future_trade_and_suspension_keeps_last_trade() {
         let p = Prices {
             reference: Some(10.),
             ticks: vec![(1000, 11.), (2000, 12.)],
             has_feed: true,
+            ..Default::default()
         };
         assert_eq!(p.at(999, false), Some(10.));
         assert_eq!(p.at(1000, false), Some(11.));

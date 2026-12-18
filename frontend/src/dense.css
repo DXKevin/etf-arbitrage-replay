@@ -103,3 +103,5 @@ footer { padding-top: 6px; }
 .real-trade .execution-step-row button.step-stopped { opacity: 1; color: #a33b24; background: #fff0eb; border-color: #dc9b87; }
 .real-trade .cycle-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; }
 .cycle-progress-message { margin-left: 8px; color: #526259; }
+
+.basket-limit-counts { display: flex; justify-content: flex-end; gap: 12px; }
