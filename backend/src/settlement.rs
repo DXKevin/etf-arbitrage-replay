@@ -14,6 +14,7 @@ pub(super) struct Settlement {
     base: f64,
     margin: f64,
     pub(super) prepaid: f64,
+    frozen_margin: bool,
     fee_rate: f64,
     close: Option<f64>,
     final_amount: Option<f64>,
@@ -73,12 +74,45 @@ impl Settlement {
             base,
             margin,
             prepaid: base + if create { margin } else { -margin },
+            frozen_margin: false,
             fee_rate,
             close: None,
             final_amount: None,
             adjustment: None,
             status: "待结算".into(),
         })
+    }
+    pub(super) fn latest_price(
+        row: &Value,
+        plan: &Plan,
+        id: u64,
+        etf: &str,
+        date: &str,
+        quantity: u64,
+        latest: f64,
+        fees: Option<&str>,
+    ) -> Result<Self, String> {
+        if row["sub_flag"] != "允许" {
+            return Err("该成分不允许可选现金替代".into());
+        }
+        if quantity == 0 || !latest.is_finite() || latest <= 0. {
+            return Err("缺少有效替代数量或最新成交价".into());
+        }
+        let mut cash_row = row.clone();
+        cash_row["qty"] = json!(quantity);
+        cash_row["sca"] = json!(latest * quantity as f64);
+        let mut item = Self::prepare(&cash_row, plan, id, etf, date, true, 1, fees)?;
+        // Optional substitution pays the base; the guarantee remains cash but is unavailable.
+        item.frozen_margin = true;
+        item.prepaid = item.base;
+        Ok(item)
+    }
+    pub(super) fn frozen(&self) -> u128 {
+        if self.frozen_margin && self.status != "已结算" {
+            (self.margin * SCALE).round() as u128
+        } else {
+            0
+        }
     }
     fn create(&self) -> bool {
         self.direction == "申购"
@@ -87,7 +121,8 @@ impl Settlement {
         if self.status == "已结算" {
             0.
         } else {
-            self.adjustment.unwrap_or(self.margin)
+            self.adjustment
+                .unwrap_or(if self.frozen_margin { 0. } else { self.margin })
         }
     }
     fn mature(&self, date: &str, time: u32) -> bool {
@@ -201,7 +236,7 @@ impl Runtime {
             }
             let adjustment = s.adjustment.unwrap();
             let money = (adjustment.abs() * SCALE).round() as u128;
-            if adjustment < 0. && money > self.available_cash() {
+            if adjustment < 0. && money > self.available_cash() + self.settlements[i].frozen() {
                 self.settlements[i].status = "待补款".into();
                 continue;
             }
@@ -320,6 +355,36 @@ pub(super) fn opening(base: &str, session: &str, date: &str) -> Result<Option<Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn latest_substitution_freezes_cash_and_t2_can_use_its_own_margin() {
+        let plan = Plan {
+            pcf: json!({"settlement_date":"2025-11-17"}),
+            ..Default::default()
+        };
+        let row = json!({"con_code":"A.SH","qty":100,"sca":999999,"sub_flag":"允许","cpr":20});
+        let item = Settlement::latest_price(&row, &plan, 1, "ETF.SH", "2025-11-13", 37, 10., None)
+            .unwrap();
+        assert_eq!(item.base, 370.);
+        assert_eq!(item.prepaid, 370.);
+        assert_eq!(item.margin, 74.);
+        let mut r = Runtime::default();
+        r.capital = account::Capital(444_000_000);
+        r.spent = 370_000_000;
+        r.settlements.push(item);
+        assert_eq!(r.available_cash(), 0);
+        assert_eq!(amount(r.frozen_cash()), 74.);
+        assert_eq!(r.account_view()["cash_balance"], 74.);
+        assert_eq!(r.account_view()["pending_substitution_value"], 0.);
+        r.settle_with("2025-11-17", 53_999_999, |_, _| panic!("future price"));
+        assert_eq!(amount(r.frozen_cash()), 74.);
+        r.settle_with("2025-11-17", 54_000_000, |_, _| Ok(11.));
+        assert_eq!(r.settlements[0].status, "已结算");
+        assert_eq!(r.settlements[0].adjustment, Some(-37.));
+        assert_eq!(amount(r.available_cash()), 37.);
+        assert_eq!(r.frozen_cash(), 0);
+        r.settle_with("2025-11-18", 34_200_000, |_, _| panic!("duplicate"));
+        assert_eq!(amount(r.available_cash()), 37.);
+    }
     fn item(create: bool, units: u64) -> Settlement {
         Settlement::prepare(
             &json!({"con_code":"302132.SZ","qty":100,"sca":8089,"cpr":10,"rdr":5}),

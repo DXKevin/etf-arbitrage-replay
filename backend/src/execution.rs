@@ -845,10 +845,17 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
     if let Some(e) = invalid {
         return Err(e);
     }
-    if basket
-        .iter()
-        .any(|r| r["sub_flag"].as_str().is_some_and(|f| f.ends_with("退补")))
-    {
+    crate::replay_buffer::with_day(base, date, 34_200_000, |day| {
+        for row in &mut basket {
+            row["up_limit"] = json!(day.upper_limit(row["con_code"].as_str().unwrap_or("")));
+        }
+        Ok(())
+    })?;
+    if basket.iter().any(|r| {
+        r["sub_flag"]
+            .as_str()
+            .is_some_and(|f| f.ends_with("退补") || f == "允许")
+    }) {
         pcf["settlement_date"] = json!(settlement::due_date(base, date)?);
     }
     Ok(Plan {
@@ -1141,7 +1148,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                     s.plans.insert(code.into(), plan);
                 }
                 s.next_id += 1;
-                let spec = Conversion::prepare(
+                let mut spec = Conversion::prepare(
                     s.next_id,
                     code,
                     direction == "申购",
@@ -1156,6 +1163,39 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                 s.load_market(base, date, code, "etf");
                 for (stock, _) in stocks {
                     s.load_market(base, date, &stock, "stock");
+                }
+                if direction == "申购" {
+                    let plan = &s.plans[code];
+                    let mut replacements = vec![];
+                    for (symbol, per_unit) in &plan.stocks {
+                        let required = per_unit.checked_mul(units).ok_or("篮子数量溢出")?;
+                        let missing = required.saturating_sub(s.runtime.available(symbol));
+                        if let Some(row) = plan.basket.iter().find(|r| r["con_code"] == *symbol) {
+                            if let Some(latest) = s.runtime.blocked_substitution_price(row, missing)
+                            {
+                                replacements.push((symbol.clone(), missing, latest));
+                            }
+                        }
+                    }
+                    spec.substitute_latest(plan, &replacements, body["fees"].as_str());
+                    if let Some(error) = &spec.error {
+                        return Err(error.clone());
+                    }
+                    let ids: Vec<_> = s
+                        .runtime
+                        .orders
+                        .iter()
+                        .filter(|o| {
+                            o.active()
+                                && o.spec.buy
+                                && o.spec.etf == code
+                                && replacements.iter().any(|(c, _, _)| *c == o.spec.code)
+                        })
+                        .map(|o| o.spec.id)
+                        .collect();
+                    for id in ids {
+                        s.append(Action::Cancel(id));
+                    }
                 }
                 s.append(Action::Convert(spec));
             }

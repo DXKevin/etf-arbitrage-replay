@@ -21,7 +21,9 @@ impl Runtime {
             .iter()
             .filter(|o| o.spec.buy && o.active())
             .map(|o| o.spec.limit.unwrap_or(0) as u128 * (o.spec.quantity - o.filled) as u128)
-            .sum()
+            .sum::<u128>()
+            + self.settlements.iter().map(|s| s.frozen()).sum::<u128>()
+            + self.cycles.iter().map(|c| c.cash_reserved).sum::<u128>()
     }
     pub(super) fn available_cash(&self) -> u128 {
         (self.capital.0 + self.received).saturating_sub(self.spent + self.frozen_cash())

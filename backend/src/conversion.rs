@@ -15,9 +15,51 @@ pub(super) struct Conversion {
     substitution: f64,
     fee: f64,
     limit: Option<u64>,
+    frozen: u128,
     pub(super) error: Option<String>,
 }
 impl Conversion {
+    pub(super) fn substitute_latest(
+        &mut self,
+        plan: &Plan,
+        replacements: &[(String, u64, f64)],
+        fees: Option<&str>,
+    ) {
+        if self.error.is_some() || !self.create {
+            return;
+        }
+        for (code, quantity, latest) in replacements {
+            let result = (|| -> Result<(), String> {
+                let row = plan
+                    .basket
+                    .iter()
+                    .find(|r| r["con_code"] == *code)
+                    .ok_or("替代成分不在篮子中")?;
+                let stock = self
+                    .stocks
+                    .iter_mut()
+                    .find(|(c, _)| c == code)
+                    .ok_or("成分没有实物交收数量")?;
+                if *quantity > stock.1 {
+                    return Err("替代数量超过实物交收数量".into());
+                }
+                let item = settlement::Settlement::latest_price(
+                    row, plan, self.id, &self.code, &self.date, *quantity, *latest, fees,
+                )?;
+                stock.1 -= quantity;
+                self.substitution += item.prepaid;
+                self.frozen += item.frozen();
+                self.deferred.push(item);
+                Ok(())
+            })();
+            if let Err(error) = result {
+                self.error = Some(error);
+                return;
+            }
+        }
+        self.stocks.retain(|(_, q)| *q > 0);
+    }
+
     pub(super) fn prepare(
         id: u64,
         code: &str,
@@ -42,6 +84,7 @@ impl Conversion {
             substitution: 0.,
             fee: 0.,
             limit: None,
+            frozen: 0,
             error: None,
         };
         spec.error = (|| -> Result<(), String> {
@@ -183,9 +226,9 @@ impl Runtime {
                     .map(|_| "本回放账户累计申赎份额超过 PCF 上限".into())
             });
         let reason = reason.or_else(|| {
-            (requested_cash < 0.
-                && (requested_cash.abs() * SCALE).round() as u128 > self.available_cash())
-            .then(|| "可用资金不足，无法支付申赎现金及费用".into())
+            (((-requested_cash).max(0.) * SCALE).round() as u128 + spec.frozen
+                > self.available_cash() + (requested_cash.max(0.) * SCALE).round() as u128)
+                .then(|| "可用资金不足，无法支付申赎现金及费用".into())
         });
         let success = reason.is_none();
         let cash = if success {

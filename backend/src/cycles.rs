@@ -44,6 +44,8 @@ pub(super) struct CycleSpec {
     fees: Option<String>,
 }
 pub(super) struct Cycle {
+    replacements: Vec<(String, u64, f64)>,
+    pub(super) cash_reserved: u128,
     pub(super) spec: CycleSpec,
     phase: u8,
     status: &'static str,
@@ -55,6 +57,8 @@ impl Cycle {
     pub(super) fn new(spec: CycleSpec, time: u32) -> Self {
         Self {
             spec,
+            replacements: vec![],
+            cash_reserved: 0,
             phase: 1,
             status: "执行中",
             message: "等待买入全部成交".into(),
@@ -70,6 +74,90 @@ impl Cycle {
     }
 }
 impl Runtime {
+    pub(super) fn blocked_substitution_price(&self, row: &Value, quantity: u64) -> Option<f64> {
+        if row["sub_flag"] != "允许" || quantity == 0 {
+            return None;
+        }
+        let code = row["con_code"].as_str()?;
+        let upper = number(row, "up_limit").and_then(price)?;
+        let latest = *self.last_prices.get(code)?;
+        if latest < upper {
+            return None;
+        }
+        let (_, book) = self.books.get(code)?;
+        let available: u128 = book
+            .asks
+            .iter()
+            .filter(|l| l.price > 0)
+            .map(|l| l.quantity as u128)
+            .sum();
+        (available < quantity as u128).then_some(latest as f64 / SCALE)
+    }
+    fn substitute_blocked(&mut self, index: usize, time: u32) {
+        let spec = self.cycles[index].spec.clone();
+        for original in &spec.first {
+            let Some(order_index) = self
+                .orders
+                .iter()
+                .position(|o| o.spec.id == original.id && o.active())
+            else {
+                continue;
+            };
+            let order = &self.orders[order_index];
+            if order.spec.asset != "stock" || !order.spec.buy {
+                continue;
+            }
+            let quantity = order.spec.quantity - order.filled;
+            let Some(row) = spec
+                .plan
+                .basket
+                .iter()
+                .find(|r| r["con_code"] == order.spec.code)
+            else {
+                continue;
+            };
+            let Some(latest) = self.blocked_substitution_price(row, quantity) else {
+                continue;
+            };
+            let item = match settlement::Settlement::latest_price(
+                row,
+                &spec.plan,
+                spec.conversion_id,
+                &spec.code,
+                &spec.date,
+                quantity,
+                latest,
+                spec.fees.as_deref(),
+            ) {
+                Ok(item) => item,
+                Err(error) => {
+                    self.stop_cycle(spec.id, time, "已中止", &error);
+                    return;
+                }
+            };
+            let required = (item.prepaid * SCALE).round() as u128 + item.frozen();
+            let released = order.spec.limit.unwrap_or(0) as u128 * quantity as u128;
+            if required > self.available_cash() + released {
+                self.stop_cycle(
+                    spec.id,
+                    time,
+                    "已中止",
+                    "可用资金不足，无法预留现金替代金额及保证金",
+                );
+                return;
+            }
+            let code = order.spec.code.clone();
+            self.cycles[index].cash_reserved += required;
+            self.cycles[index]
+                .replacements
+                .push((code.clone(), quantity, latest));
+            let order = &mut self.orders[order_index];
+            order.status = "已现金替代";
+            order.retry_at = None;
+            order.reason = format!("涨停卖盘不足，剩余 {quantity} 股按最新价 {latest} 现金替代");
+            self.logs.push(json!({"time":time,"message":format!("整轮 {}：{}；替代金额 {:.2} 元，保证金 {:.2} 元",spec.id,order.reason,item.prepaid,amount(item.frozen()))}));
+        }
+    }
     pub(super) fn cycle_unfinished(&self) -> bool {
         self.cycles.iter().any(|c| c.status != "已完成")
     }
@@ -81,6 +169,7 @@ impl Runtime {
         else {
             return;
         };
+        c.cash_reserved = 0;
         c.status = status;
         c.message = message.into();
         c.updated = time;
@@ -107,6 +196,12 @@ impl Runtime {
             if !self.cycles[index].active() {
                 continue;
             }
+            if self.cycles[index].phase == 1 && self.cycles[index].spec.create {
+                self.substitute_blocked(index, time);
+                if !self.cycles[index].active() {
+                    continue;
+                }
+            }
             let cycle = &self.cycles[index];
             let specs = if cycle.phase == 1 {
                 &cycle.spec.first
@@ -125,12 +220,16 @@ impl Runtime {
                 self.stop_cycle(cycle.spec.id, time, "已中止", &message);
                 continue;
             }
-            if orders.len() != specs.len() || orders.iter().any(|o| o.filled != o.spec.quantity) {
+            if orders.len() != specs.len()
+                || orders
+                    .iter()
+                    .any(|o| o.filled != o.spec.quantity && o.status != "已现金替代")
+            {
                 continue;
             }
             if cycle.phase == 1 {
                 let spec = cycle.spec.clone();
-                let conversion = Conversion::prepare(
+                let mut conversion = Conversion::prepare(
                     spec.conversion_id,
                     &spec.code,
                     spec.create,
@@ -141,6 +240,12 @@ impl Runtime {
                     time,
                     spec.fees.as_deref(),
                 );
+                conversion.substitute_latest(
+                    &spec.plan,
+                    &self.cycles[index].replacements,
+                    spec.fees.as_deref(),
+                );
+                self.cycles[index].cash_reserved = 0;
                 self.convert(&conversion, time);
                 let result = self.conversions.last().unwrap();
                 if result["status"] != "已完成" {
@@ -380,6 +485,127 @@ mod tests {
         replay
             .runtime
             .tick_automation_with(42_000_000, |_| panic!("lunch must not evaluate"));
+    }
+    fn limit_session(flag: &str) -> Session {
+        let mut s = session();
+        let plan = s.plans.get_mut("ETF.SH").unwrap();
+        plan.pcf["settlement_date"] = json!("2025-11-17");
+        plan.basket[0]["sub_flag"] = json!(flag);
+        plan.basket[0]["cpr"] = json!(10);
+        plan.basket[0]["up_limit"] = json!(5);
+        s.markets.insert(
+            "STOCK.SH".into(),
+            Arc::new(Market {
+                frames: vec![frame(T, Some(5.), 5., 1, 5., 10)],
+                error: None,
+            }),
+        );
+        s
+    }
+    #[test]
+    fn limit_up_partial_fill_remainder_substitutes_without_fake_fills_and_replays() {
+        let mut s = limit_session("允许");
+        start(&mut s, true);
+        let order = s
+            .runtime
+            .orders
+            .iter()
+            .find(|o| o.spec.code == "STOCK.SH")
+            .unwrap();
+        assert_eq!(order.filled, 1);
+        assert_eq!(order.spec.quantity, 2);
+        assert_eq!(order.status, "已现金替代");
+        assert_eq!(
+            s.runtime
+                .fills
+                .iter()
+                .filter(|f| f.code == "STOCK.SH")
+                .map(|f| f.quantity)
+                .sum::<u64>(),
+            1
+        );
+        assert_eq!(s.runtime.conversions[0]["substitution_cash"], 5.);
+        assert_eq!(
+            s.runtime.account_view()["cash_substitutions"][0]["quantity"],
+            1
+        );
+        assert_eq!(
+            s.runtime.account_view()["cash_substitutions"][0]["base"],
+            5.
+        );
+        assert_eq!(
+            s.runtime.account_view()["cash_substitutions"][0]["margin"],
+            0.5
+        );
+        assert_eq!(amount(s.runtime.frozen_cash()), 0.5);
+        s.advance(T + 3000);
+        assert_eq!(s.runtime.cycles[0].status, "已完成");
+        assert_eq!(s.runtime.available("STOCK.SH"), 0);
+        let expected = s.view();
+        s.advance(T - 1);
+        s.advance(T + 3000);
+        assert_eq!(s.view(), expected);
+    }
+    #[test]
+    fn prohibited_and_non_limit_up_stocks_stay_physical() {
+        for (flag, upper) in [("禁止", 5.), ("允许", 6.)] {
+            let mut s = limit_session(flag);
+            s.plans.get_mut("ETF.SH").unwrap().basket[0]["up_limit"] = json!(upper);
+            start(&mut s, true);
+            assert!(s.runtime.settlements.is_empty());
+            assert!(s.runtime.conversions.is_empty());
+            assert_eq!(s.runtime.orders[0].status, "部分成交");
+        }
+    }
+    #[test]
+    fn manual_conversion_cancels_unfilled_buy_and_substitutes_only_missing_shares() {
+        let base = "optional-manual";
+        let key = format!("{base}/s/2025-11-13");
+        SESSIONS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .insert(key, Arc::new(Mutex::new(limit_session("允许"))));
+        let body = json!({"session":"s","date":"2025-11-13","time":T,"action":"submit","request_id":"buy","code":"ETF.SH","units":1,"direction":"申购","asset":"stock","rule":{"mode":"latest"}});
+        let bought = handle(base, body.clone()).unwrap();
+        assert_eq!(bought["orders"][0]["filled"], 1);
+        let mut body = body;
+        body["action"] = json!("convert");
+        body["request_id"] = json!("convert");
+        let converted = handle(base, body.clone()).unwrap();
+        assert_eq!(converted["conversions"][0]["status"], "已完成");
+        assert_eq!(converted["account"]["cash_substitutions"][0]["quantity"], 1);
+        assert_eq!(converted["orders"][0]["status"], "已撤单");
+        assert_eq!(converted["orders"][0]["filled"], 1);
+        assert_eq!(converted["account"]["frozen_cash"], 0.5);
+        assert_eq!(converted, handle(base, body.clone()).unwrap());
+        body["action"] = json!("advance");
+        body["time"] = json!(T - 1);
+        handle(base, body.clone()).unwrap();
+        body["time"] = json!(T);
+        assert_eq!(converted, handle(base, body).unwrap());
+    }
+    #[test]
+    fn optional_cash_reservation_releases_on_stop_before_conversion() {
+        let mut s = limit_session("允许");
+        s.advance(T);
+        let body = json!({"code":"ETF.SH","direction":"申购","units":1,"quotes":{"etf":{"mode":"latest"},"stock":{"mode":"latest"}}});
+        let mut spec = s.prepare_cycle("test", "2025-11-13", T, &body).unwrap();
+        let mut extra = spec.first[0].clone();
+        extra.id = 999;
+        extra.code = "WAIT.SH".into();
+        extra.limit = None;
+        spec.first.push(extra);
+        s.append(Action::StartCycle(spec));
+        assert!(s.runtime.conversions.is_empty());
+        assert_eq!(amount(s.runtime.cycles[0].cash_reserved), 5.5);
+        assert_eq!(amount(s.runtime.frozen_cash()), 5.5);
+        let id = s.runtime.cycles[0].spec.id;
+        s.append(Action::StopCycle(id));
+        assert_eq!(s.runtime.frozen_cash(), 0);
+        assert!(s.runtime.settlements.is_empty());
+        assert_eq!(amount(s.runtime.spent), 5.);
+        assert_eq!(s.runtime.available("STOCK.SH"), 1);
     }
     fn start(s: &mut Session, create: bool) {
         s.advance(T);

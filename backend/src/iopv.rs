@@ -791,6 +791,9 @@ impl Day {
         )
     }
 
+    pub(crate) fn upper_limit(&self, code: &str) -> Option<f64> {
+        self.prices.get(code)?.limits.map(|v| v.0)
+    }
     pub(crate) fn signal(&self, code: &str, clock: u32) -> Option<f64> {
         let f = self.funds.iter().find(|f| f.code == code)?;
         if f.basket.is_empty() {
