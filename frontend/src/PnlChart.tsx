@@ -1,3 +1,4 @@
+import { bufferTrackStyle } from './buffer-track';
 import { useEffect, useRef, useState } from 'react';
 import type { ChartProps } from './IntradayChart';
 import type { Execution } from './useExecution';
@@ -6,7 +7,7 @@ import { show } from './real-data';
 import { tradingClock, tradingElapsed } from './trading-clock';
 import './intraday.css';
 
-export default function PnlChart({ execution, date, clock, playing, speed, onPlay, onPause, onSeek, onSpeed, onDate }: ChartProps & { execution: Execution }) {
+export default function PnlChart({ execution, date, clock, playing, speed, onPlay, onPause, onSeek, onSpeed, onDate, bufferedUntil = 0, buffering = false, pendingSeek = null }: ChartProps & { execution: Execution }) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 600, height: 260 });
   const [hover, setHover] = useState<number | null>(null);
@@ -23,7 +24,7 @@ export default function PnlChart({ execution, date, clock, playing, speed, onPla
   const active = hover == null ? points.at(-1) : points.reduce<typeof points[number] | undefined>((best,p) => !best || Math.abs(x(p.time)-hover)<Math.abs(x(best.time)-hover) ? p : best, undefined);
   const seek = (value: string) => { onSeek(tradingClock(Number(value) * 1000)); setScrub(null); };
   return <div className="intraday pnl-chart">
-    <div className="intraday-legend"><b title="账户总资产相对日初的变化，含持仓浮盈亏与退补估值；不含尚未入账的买卖佣金、印花税和 T+1 最终现金差额">日内盈亏（估算）</b><span className={(active?.pnl ?? 0) > 0 ? 'profit-gain' : (active?.pnl ?? 0) < 0 ? 'profit-loss' : ''}>{show(active?.pnl, 2)} 元</span><div className="intraday-date"><input type="date" aria-label="回放日期" value={date} onChange={e => onDate(e.target.value)}/><time>{clockText(hover != null && active ? active.time : clock)}</time></div></div>
+    <div className="intraday-legend"><b title="账户总资产相对日初的变化，含持仓浮盈亏与退补估值；不含尚未入账的买卖佣金、印花税和 T+1 最终现金差额">日内盈亏（估算）</b><span className={(active?.pnl ?? 0) > 0 ? 'profit-gain' : (active?.pnl ?? 0) < 0 ? 'profit-loss' : ''}>{show(active?.pnl, 2)} 元</span><div className="intraday-date"><input type="date" aria-label="回放日期" value={date} onChange={e => onDate(e.target.value)}/><span className={buffering ? "pending" : "buffer-label"}>{buffering ? "缓冲中" : bufferedUntil > 0 ? `缓冲 ${clockText(bufferedUntil)}` : "等待行情"}</span><time>{clockText(hover != null && active ? active.time : clock)}</time></div></div>
     <div className="intraday-plot" ref={host}><svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="日内预估盈亏曲线" onPointerMove={e => setHover(e.clientX - e.currentTarget.getBoundingClientRect().left)} onPointerLeave={() => setHover(null)}>
       <defs><clipPath id="pnl-positive"><rect x={left} y={top} width={right-left} height={y(0)-top}/></clipPath><clipPath id="pnl-negative"><rect x={left} y={y(0)} width={right-left} height={bottom-y(0)}/></clipPath></defs>
       {[-1,-0.5,0,0.5,1].map(n => <g key={n}><line className={n===0 ? 'chart-baseline' : 'chart-grid'} x1={left} x2={right} y1={y(n*magnitude)} y2={y(n*magnitude)}/><text className={n>0?'chart-up':n<0?'chart-down':'chart-neutral'} x={left-8} y={y(n*magnitude)+4} textAnchor="end">{show(n*magnitude, 2)}</text></g>)}
@@ -32,6 +33,6 @@ export default function PnlChart({ execution, date, clock, playing, speed, onPla
       {active?.pnl != null && <g>{hover != null && <line className="chart-cursor" x1={x(active.time)} x2={x(active.time)} y1={top} y2={bottom}/>}<circle cx={x(active.time)} cy={y(active.pnl)} r="3" fill={active.pnl>=0?'#ce3c35':'#00865c'}/></g>}
       {!values.length && <text x={(left+right)/2} y={(top+bottom)/2} textAnchor="middle">{execution.data ? '缺少持仓估值' : '加载中'}</text>}
     </svg></div>
-    <div className="intraday-player"><button className="chart-play primary" aria-label={playing?'暂停回放':'开始播放'} onClick={onPlay}>{playing?'Ⅱ':'▶'}</button><div className="intraday-seek"><input type="range" aria-label="盈亏回放进度" min="0" max="14400" step="1" value={scrub ?? tradingElapsed(clock)/1000} onPointerDown={onPause} onKeyDown={onPause} onChange={e=>setScrub(Number(e.target.value))} onPointerUp={e=>seek(e.currentTarget.value)} onKeyUp={e=>seek(e.currentTarget.value)} onPointerCancel={()=>setScrub(null)} onBlur={e=>{if(scrub!=null)seek(e.currentTarget.value);}}/></div><select className="chart-speed" aria-label="回放倍速" value={speed} onChange={e=>onSpeed(Number(e.target.value))}>{[1,5,10,30,60].map(n=><option key={n} value={n}>{n}×</option>)}</select></div>
+    <div className="intraday-player"><button className="chart-play primary" aria-label={playing?'暂停回放':'开始播放'} onClick={onPlay}>{playing?'Ⅱ':'▶'}</button><div className="intraday-seek"><input style={bufferTrackStyle(clock, bufferedUntil)} type="range" aria-label="盈亏回放进度" min="0" max="14400" step="1" value={scrub ?? tradingElapsed(pendingSeek ?? clock)/1000} onPointerDown={onPause} onKeyDown={onPause} onChange={e=>setScrub(Number(e.target.value))} onPointerUp={e=>seek(e.currentTarget.value)} onKeyUp={e=>seek(e.currentTarget.value)} onPointerCancel={()=>setScrub(null)} onBlur={e=>{if(scrub!=null)seek(e.currentTarget.value);}}/></div><select className="chart-speed" aria-label="回放倍速" value={speed} onChange={e=>onSpeed(Number(e.target.value))}>{[1,5,10,30,60].map(n=><option key={n} value={n}>{n}×</option>)}</select></div>
   </div>;
 }

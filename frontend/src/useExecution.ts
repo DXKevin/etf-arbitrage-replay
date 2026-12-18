@@ -10,13 +10,13 @@ type Account = { cash_substitutions: CashSubstitution[]; pending_substitution_va
 type ExecutionState = { orders_signature?: string; orders_unchanged?: boolean; history_mode?: 'append' | 'replace'; history_revision?: number; pnl_series: { time: number; pnl: number | null }[]; account: Account; cycles: Cycle[]; conversions: Conversion[]; time: number; orders: Order[]; fills: Fill[]; positions: { code: string; quantity: number; frozen: number; available: number }[]; logs: { time: number; message: string }[]; spent: number; received: number; cash_flow: number };
 const uniqueId = () => `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')}`;
 
-export function useExecution(date: string, clock: number) {
+export function useExecution(date: string, clock: number, ready = true) {
   const [session] = useState(() => {
     const saved = sessionStorage.getItem('etf-execution-session');
     if (saved) return saved;
     const value = uniqueId(); sessionStorage.setItem('etf-execution-session', value); return value;
   });
-  const latest = useRef({ date, clock }); latest.current = { date, clock };
+  const latest = useRef({ date, clock, ready }); latest.current = { date, clock, ready };
   const [result, setResult] = useState<{ date: string; data: ExecutionState } | null>(null);
   const history = useRef<{date: string; data: ExecutionState} | null>(null);
   const [actionError, setActionError] = useState('');
@@ -60,7 +60,7 @@ export function useExecution(date: string, clock: number) {
     let timer: ReturnType<typeof setTimeout>;
     lastTime.current = -1; setActionError(''); setSyncError('');
     async function poll() {
-      if (!inFlight.current && Math.floor(latest.current.clock) !== lastTime.current) await send('advance');
+      if (latest.current.ready && !inFlight.current && Math.floor(latest.current.clock) !== lastTime.current) await send('advance');
       if (!stopped) timer = setTimeout(poll, 250);
     }
     void poll();
@@ -71,7 +71,7 @@ export function useExecution(date: string, clock: number) {
   }, [send]);
   return {
     data: result?.date === date ? result.data : null,
-    busy: busy || (result?.date === date && result.data.time > clock), error: actionError || syncError,
+    busy: !ready || busy || (result?.date === date && result.data.time > clock), error: actionError || syncError,
     submit: (code: string, units: number, direction: string, asset: 'etf' | 'stock', rule: QuoteRule) => action('submit', { code, units, direction, asset, rule }),
     convert: (code: string, units: number, direction: string, fees: string | null) => action('convert', { code, units, direction, fees }),
     startCycle: (code: string, units: number, direction: string, quotes: QuoteSettings, fees: string | null) => action('start_cycle', { code, units, direction, quotes, fees }),

@@ -1,5 +1,5 @@
 //! Secondary-market turnover comparison only; never reports remaining creation/redemption quota.
-use crate::iopv::{millis, number, visit_options};
+use crate::iopv::{number, visit_options};
 use axum::{
     Json,
     extract::{Query, State},
@@ -50,7 +50,16 @@ pub async fn query(
             .get_or_init(|| Inputs::load(&base, date, code))
             .as_ref()
             .map_err(Clone::clone)?;
-        Ok(inputs.calculate(code, date, clock, units))
+        let volume =
+            crate::replay_buffer::with_day(&base, date, clock, |day| Ok(day.volume(code, clock)))?;
+        let current = Inputs {
+            pcf: inputs.pcf.clone(),
+            volumes: volume
+                .map(|(time, v)| vec![(time, 0, v)])
+                .unwrap_or_default(),
+            source_error: None,
+        };
+        Ok(current.calculate(code, date, clock, units))
     })
     .await
     .map_err(|e| {
@@ -103,39 +112,8 @@ impl Inputs {
                 }
             },
         )?;
-        let mut volumes = vec![];
-        let source_error = visit_options(
-            &client,
-            &format!("zhongtai.cn.etf.l2_depth.{market}"),
-            &ReadOptions::new()
-                .start(date)
-                .end(date)
-                .filter("symbol", code.split('.').next().unwrap()),
-            &[
-                "snapshot_time",
-                "send_time",
-                "total_volume_trade",
-                "source_row_no",
-                "base_source_row_no",
-            ],
-            |row| {
-                if let (Some(time), Some(volume)) = (
-                    millis(&row),
-                    number(&row, "total_volume_trade").filter(|v| *v >= 0.),
-                ) {
-                    let sequence = number(&row, "source_row_no")
-                        .or_else(|| number(&row, "base_source_row_no"))
-                        .unwrap_or(0.) as u64;
-                    volumes.push((time, sequence, volume));
-                }
-            },
-        )
-        .err();
-        // A failed partial load must not masquerade as complete turnover history.
-        if source_error.is_some() {
-            volumes.clear();
-        }
-        volumes.sort_by_key(|(time, seq, _)| (*time, *seq));
+        let volumes = vec![];
+        let source_error = None;
         Ok(Self {
             pcf,
             volumes,

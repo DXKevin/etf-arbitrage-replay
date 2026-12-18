@@ -271,7 +271,7 @@ pub(super) fn account_lock(key: &str) -> Arc<Mutex<()>> {
         .or_default()
         .clone()
 }
-pub(super) fn opening(base: &str, session: &str, date: &str) -> Option<Opening> {
+pub(super) fn opening(base: &str, session: &str, date: &str) -> Result<Option<Opening>, String> {
     let prefix = format!("{base}/{session}/");
     let mut days: Vec<_> = SESSIONS
         .get_or_init(Default::default)
@@ -304,6 +304,7 @@ pub(super) fn opening(base: &str, session: &str, date: &str) -> Option<Opening> 
             s.started = false;
         }
         s.runtime.settle(base, &day, 0);
+        s.refresh_markets(base, &day, 54_000_000)?;
         s.advance(54_000_000);
         s.runtime.settle(base, &day, 54_000_000);
         if !s.commands.is_empty()
@@ -313,7 +314,7 @@ pub(super) fn opening(base: &str, session: &str, date: &str) -> Option<Opening> 
             previous = Some(Opening::from_runtime(&s.runtime));
         }
     }
-    previous
+    Ok(previous)
 }
 
 #[cfg(test)]

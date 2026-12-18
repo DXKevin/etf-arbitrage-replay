@@ -11,6 +11,7 @@ mod execution;
 mod fees;
 mod iopv;
 mod load_progress;
+mod replay_buffer;
 mod volume_reference;
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -65,6 +66,9 @@ async fn query(
                 let mut options = ReadOptions::new();
                 options.start = params.remove("start");
                 options.end = params.remove("end");
+                options.time_field = params.remove("time_field");
+                options.time_start = params.remove("time_start");
+                options.time_end = params.remove("time_end");
                 options.filters = params.into_iter().collect();
                 let date = options.start.clone().unwrap_or_default();
                 let kind = format!(
@@ -116,6 +120,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/data/{dataset}/{operation}", get(query))
         .route("/api/iopv", get(iopv::query))
+        .route("/api/replay-buffer", get(replay_buffer::query))
+        .route("/api/replay-depth", get(execution::depth_query))
         .route("/api/load-progress", get(load_progress::query))
         .route("/api/volume-reference", get(volume_reference::query))
         .route("/api/execution", axum::routing::post(execution::query))

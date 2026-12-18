@@ -245,9 +245,6 @@ impl Session {
                 if let Some(error) = &market.error {
                     return Err(format!("{symbol}：{error}"));
                 }
-                if market.frames.is_empty() {
-                    return Err(format!("{symbol} 缺少当日盘口，无法执行整轮"));
-                }
                 let rule = body["quotes"][asset].clone();
                 let limit = if buy {
                     quoted_price(market.at(time).map(|i| &market.frames[i]), &rule)

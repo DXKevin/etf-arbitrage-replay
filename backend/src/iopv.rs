@@ -10,14 +10,8 @@ use std::{
     collections::{HashMap, HashSet},
     fs::File,
     path::PathBuf,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
 };
-
-type Slot = Arc<OnceLock<Result<Day, String>>>;
-static CACHE: OnceLock<Mutex<HashMap<String, Slot>>> = OnceLock::new();
 
 pub async fn query(
     State(base): State<String>,
@@ -30,52 +24,34 @@ pub async fn query(
             .and_then(|s| s.parse::<u32>().ok())
             .filter(|t| *t < 86_400_000)
             .ok_or("无效回放时间")?;
-        let key = format!("{base}/{date}");
-        let slot = {
-            let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
-            if params.get("refresh").is_some_and(|v| v == "1")
-                && cache.get(&key).is_some_and(|slot| slot.get().is_some())
-            {
-                cache.remove(&key);
+        crate::replay_buffer::with_day(&base, date, clock, |day| {
+            if params.get("series").is_some_and(|v| v == "1") {
+                return day.series(date, params.get("code").ok_or("缺少 ETF 代码")?, clock);
             }
-            cache
-                .entry(key)
-                .or_insert_with(|| Arc::new(OnceLock::new()))
-                .clone()
-        };
-        match slot.get_or_init(|| {
-            super::load_progress::track(&base, date, "iopv", || Day::load(&base, date))
-        }) {
-            Ok(day) => {
-                if params.get("series").is_some_and(|v| v == "1") {
-                    return day.series(date, params.get("code").ok_or("缺少 ETF 代码")?, clock);
-                }
-                let mut result = day.calculate(date, clock);
-                if let Some(code) = params.get("code") {
-                    let units = params
-                        .get("units")
-                        .and_then(|v| v.parse::<u32>().ok())
-                        .filter(|v| *v > 0)
-                        .ok_or("申赎单位数应为正整数")?;
-                    let rows = result["rows"].as_array_mut().unwrap();
-                    rows.retain(|row| row["ts_code"].as_str() == Some(code.as_str()));
-                    for row in rows {
-                        add_order_totals(row, units);
-                        if let Some(config) = params.get("fees") {
-                            super::fees::apply(row, config)?;
-                        }
+            let mut result = day.calculate(date, clock);
+            if let Some(code) = params.get("code") {
+                let units = params
+                    .get("units")
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .filter(|v| *v > 0)
+                    .ok_or("申赎单位数应为正整数")?;
+                let rows = result["rows"].as_array_mut().unwrap();
+                rows.retain(|row| row["ts_code"].as_str() == Some(code.as_str()));
+                for row in rows {
+                    add_order_totals(row, units);
+                    if let Some(config) = params.get("fees") {
+                        super::fees::apply(row, config)?;
                     }
                 }
-                if params.get("details").is_none_or(|v| v != "1") {
-                    for row in result["rows"].as_array_mut().unwrap() {
-                        row["missing_count"] = json!(row["missing"].as_array().unwrap().len());
-                        row["missing"].as_array_mut().unwrap().truncate(3);
-                    }
-                }
-                Ok(result)
             }
-            Err(e) => Err(e.clone()),
-        }
+            if params.get("details").is_none_or(|v| v != "1") {
+                for row in result["rows"].as_array_mut().unwrap() {
+                    row["missing_count"] = json!(row["missing"].as_array().unwrap().len());
+                    row["missing"].as_array_mut().unwrap().truncate(3);
+                }
+            }
+            Ok(result)
+        })
     })
     .await
     .map_err(|e| {
@@ -181,12 +157,20 @@ pub(crate) fn visit_options(
     )
 }
 
-fn visit_parquet(
+pub(crate) fn visit_parquet(
     file: File,
     fields: &[&str],
     mut consume: impl FnMut(Value),
 ) -> Result<(), String> {
-    let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(|e| e.to_string())?;
+    visit_parquet_symbol(file, fields, None, &mut consume)
+}
+pub(crate) fn visit_parquet_symbol(
+    file: File,
+    fields: &[&str],
+    symbol: Option<&str>,
+    mut consume: impl FnMut(Value),
+) -> Result<(), String> {
+    let mut builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(|e| e.to_string())?;
     super::load_progress::phase(
         "解析行情",
         builder.metadata().file_metadata().num_rows() as u64,
@@ -196,6 +180,31 @@ fn visit_parquet(
         .filter_map(|f| builder.schema().index_of(f).ok())
         .collect::<Vec<_>>();
     let projection = ProjectionMask::roots(builder.parquet_schema(), indices);
+    if let Some(symbol) = symbol {
+        use arrow_array::{Array, BooleanArray, StringArray};
+        use parquet::arrow::arrow_reader::{ArrowPredicateFn, RowFilter};
+        let index = builder
+            .schema()
+            .index_of("symbol")
+            .map_err(|e| e.to_string())?;
+        let mask = ProjectionMask::roots(builder.parquet_schema(), [index]);
+        let symbol = symbol.to_owned();
+        let predicate = ArrowPredicateFn::new(mask, move |batch| {
+            let values = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .ok_or_else(|| {
+                    arrow_schema::ArrowError::ParseError("symbol 字段不是字符串".into())
+                })?;
+            Ok(BooleanArray::from(
+                (0..values.len())
+                    .map(|i| !values.is_null(i) && values.value(i) == symbol)
+                    .collect::<Vec<_>>(),
+            ))
+        });
+        builder = builder.with_row_filter(RowFilter::new(vec![Box::new(predicate)]));
+    }
     let reader = builder
         .with_projection(projection)
         .with_batch_size(8192)
@@ -321,6 +330,7 @@ struct Fund {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Quote {
+    volume: Option<f64>,
     bid: Option<f64>,
     ask: Option<f64>,
     last: Option<f64>,
@@ -398,7 +408,7 @@ fn chart_axis(points: &[Value], reference: Option<f64>) -> Vec<Value> {
         .collect()
 }
 
-struct Day {
+pub(crate) struct Day {
     funds: Vec<Fund>,
     prices: HashMap<String, Prices>,
     quotes: HashMap<String, Quotes>,
@@ -407,7 +417,7 @@ struct Day {
 }
 
 impl Day {
-    fn load(base: &str, date: &str) -> Result<Self, String> {
+    pub(crate) fn load(base: &str, date: &str) -> Result<Self, String> {
         let client = QuantStoneClient::new(base).map_err(|e| e.to_string())?;
         let mut pcfs: HashMap<String, Value> = HashMap::new();
         let mut baskets: HashMap<String, Vec<Value>> = HashMap::new();
@@ -539,12 +549,48 @@ impl Day {
                 }
             }
         }
+        if let Some(error) = errors
+            .iter()
+            .find(|e| e.contains("无法访问 QuantStone API") || e.contains("error sending request"))
+        {
+            return Err(error.clone());
+        }
+        let quotes = funds
+            .iter()
+            .map(|f| (f.code.clone(), Quotes::default()))
+            .collect();
+        Ok(Self {
+            funds,
+            prices,
+            quotes,
+            suspended,
+            errors,
+        })
+    }
+
+    pub(crate) fn append_chunk(
+        &mut self,
+        chunk: &crate::replay_buffer::Chunk,
+    ) -> Result<(), String> {
+        let price_checkpoint: HashMap<_, _> = self
+            .prices
+            .iter()
+            .map(|(c, p)| (c.clone(), (p.ticks.len(), p.has_feed)))
+            .collect();
+        let quote_checkpoint: HashMap<_, _> = self
+            .quotes
+            .iter()
+            .map(|(c, q)| (c.clone(), q.0.len()))
+            .collect();
+        let errors_before = self.errors.len();
+        let prices = &mut self.prices;
+        let quotes = &mut self.quotes;
+        let errors = &mut self.errors;
         for market in ["sh", "sz"] {
             let mut raw: HashMap<String, Vec<(u32, u64, Option<f64>, bool)>> = HashMap::new();
-            if let Err(e) = visit(
-                &client,
+            if let Err(e) = crate::replay_buffer::visit_chunk(
+                chunk,
                 &format!("zhongtai.cn.stock.l2_depth.{market}"),
-                date,
                 &[
                     "symbol",
                     "snapshot_time",
@@ -579,7 +625,7 @@ impl Day {
                 rows.sort_by_key(|r| (r.0, r.1));
                 let p = prices.get_mut(&code).unwrap();
                 p.has_feed = true;
-                let mut traded = false;
+                let mut traded = !p.ticks.is_empty();
                 for (time, _, price, has_trades) in rows {
                     if has_trades {
                         traded = true;
@@ -594,15 +640,10 @@ impl Day {
                 }
             }
         }
-        let mut quotes: HashMap<String, Quotes> = funds
-            .iter()
-            .map(|f| (f.code.clone(), Quotes::default()))
-            .collect();
         for market in ["sh", "sz"] {
-            let result = visit(
-                &client,
+            let result = crate::replay_buffer::visit_chunk(
+                chunk,
                 &format!("zhongtai.cn.etf.l2_depth.{market}"),
-                date,
                 &[
                     "symbol",
                     "snapshot_time",
@@ -628,6 +669,7 @@ impl Day {
                                 ask: number(&r, "offer_price_1").filter(|v| *v > 0.),
                                 pre_close: number(&r, "pre_close_px").filter(|v| *v > 0.),
                                 last: number(&r, "last_px").filter(|v| *v > 0.),
+                                volume: number(&r, "total_volume_trade"),
                                 has_trades: number(&r, "total_volume_trade")
                                     .is_some_and(|v| v > 0.),
                             },
@@ -637,12 +679,6 @@ impl Day {
             );
             if let Err(e) = result {
                 errors.push(e);
-                // Do not expose a partially read day's quotes as complete history.
-                for (code, series) in &mut quotes {
-                    if code.ends_with(&market.to_uppercase()) {
-                        series.0.clear();
-                    }
-                }
             }
         }
         super::load_progress::phase("构建 ETF 行情缓存", quotes.len() as u64);
@@ -659,13 +695,33 @@ impl Day {
                 quote.last = last;
             }
         }
-        Ok(Self {
-            funds,
-            prices,
-            quotes,
-            suspended,
-            errors,
-        })
+        if let Some(error) = errors[errors_before..]
+            .iter()
+            .find(|e| !crate::replay_buffer::missing(e))
+            .cloned()
+        {
+            for (code, (len, has_feed)) in price_checkpoint {
+                let p = prices.get_mut(&code).unwrap();
+                p.ticks.truncate(len);
+                p.has_feed = has_feed;
+            }
+            for (code, len) in quote_checkpoint {
+                quotes.get_mut(&code).unwrap().0.truncate(len);
+            }
+            errors.truncate(errors_before);
+            return Err(error);
+        }
+        errors.sort();
+        errors.dedup();
+        Ok(())
+    }
+
+    pub(crate) fn volume(&self, code: &str, clock: u32) -> Option<(u32, f64)> {
+        let quotes = &self.quotes.get(code)?.0;
+        let index = quotes
+            .partition_point(|(time, _, _)| *time <= clock)
+            .checked_sub(1)?;
+        Some((quotes[index].0, quotes[index].2.volume?))
     }
 
     fn series(&self, date: &str, code: &str, clock: u32) -> Result<Value, String> {
@@ -800,6 +856,97 @@ fn component(row: &Value, price: Option<f64>) -> Result<f64, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    #[test]
+    fn incremental_chunks_match_full_history_and_symbol_projection() {
+        use arrow_array::{Float64Array, Int64Array, RecordBatch, StringArray};
+        use arrow_schema::{DataType, Field, Schema};
+        use parquet::arrow::ArrowWriter;
+        fn chunk(times: Vec<i64>, values: Vec<f64>) -> crate::replay_buffer::Chunk {
+            let file = TemporaryParquet::new().unwrap();
+            let schema = Arc::new(Schema::new(vec![
+                Field::new("symbol", DataType::Utf8, false),
+                Field::new("snapshot_time", DataType::Int64, false),
+                Field::new("last_px", DataType::Float64, false),
+                Field::new("total_volume_trade", DataType::Float64, false),
+            ]));
+            let n = times.len();
+            let batch = RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(StringArray::from(vec!["A"; n])),
+                    Arc::new(Int64Array::from(times)),
+                    Arc::new(Float64Array::from(values)),
+                    Arc::new(Float64Array::from(vec![1.; n])),
+                ],
+            )
+            .unwrap();
+            let mut writer =
+                ArrowWriter::try_new(File::create(&file.0).unwrap(), schema, None).unwrap();
+            writer.write(&batch).unwrap();
+            writer.close().unwrap();
+            let path = file.0.clone();
+            std::mem::forget(file);
+            crate::replay_buffer::Chunk::fixture(0, 54_000_001, path)
+        }
+        fn day() -> Day {
+            Day {
+                funds: vec![Fund {
+                    code: "A.SH".into(),
+                    units: Some(100.),
+                    cash: Some(0.),
+                    basket: vec![json!({"con_code":"A.SH","qty":100,"sub_flag":"允许"})],
+                }],
+                prices: HashMap::from([("A.SH".into(), Prices::default())]),
+                quotes: HashMap::from([("A.SH".into(), Quotes::default())]),
+                suspended: HashSet::new(),
+                errors: vec![],
+            }
+        }
+        let first = chunk(vec![20251113093000, 20251113093459], vec![10., 11.]);
+        let second = chunk(vec![20251113093500, 20251113093959], vec![12., 13.]);
+        let whole = chunk(
+            vec![
+                20251113093000,
+                20251113093459,
+                20251113093500,
+                20251113093959,
+            ],
+            vec![10., 11., 12., 13.],
+        );
+        let mut incremental = day();
+        incremental.append_chunk(&first).unwrap();
+        let before = incremental.calculate("2025-11-13", 34_200_000);
+        incremental.append_chunk(&second).unwrap();
+        let mut full = day();
+        full.append_chunk(&whole).unwrap();
+        for clock in [34_200_000, 34_499_000, 34_500_000, 34_799_000, 34_200_000] {
+            assert_eq!(
+                incremental.calculate("2025-11-13", clock),
+                full.calculate("2025-11-13", clock)
+            );
+        }
+        assert_eq!(before, incremental.calculate("2025-11-13", 34_200_000));
+        assert_eq!(incremental.prices["A.SH"].ticks.len(), 4);
+        let mut rows = vec![];
+        crate::replay_buffer::visit_symbol(
+            &first,
+            "zhongtai.cn.stock.l2_depth.sh",
+            &["last_px"],
+            "A",
+            |r| rows.push(r),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        crate::replay_buffer::visit_symbol(
+            &first,
+            "zhongtai.cn.stock.l2_depth.sh",
+            &["last_px"],
+            "B",
+            |_| panic!("symbol filter leaked"),
+        )
+        .unwrap();
+    }
     #[test]
     fn order_totals_scale_values_without_changing_per_unit_estimates() {
         let mut row = json!({"adjusted_premium_expected_profit":12.5,"adjusted_discount_expected_profit":-20.,"basket_value":100.,"calculated_cash_component":-2.,"creation_redemption_unit":10.});
@@ -1147,25 +1294,15 @@ pub(crate) fn conversion_fee(
         && number(&settings, key).is_some_and(|v| v > 0.);
     let mut row = json!({"order_units":units});
     if needs_value {
-        let slot = CACHE
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap()
-            .get(&format!("{base}/{date}"))
-            .cloned()
-            .ok_or("申赎费率计算等待 IOPV 数据")?;
-        let day = slot
-            .get()
-            .ok_or("申赎费率计算等待 IOPV 数据")?
-            .as_ref()
-            .map_err(Clone::clone)?;
-        row = day.calculate(date, time)["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["ts_code"] == code)
-            .cloned()
-            .ok_or("缺少 ETF 估值")?;
+        row = crate::replay_buffer::with_day(base, date, time, |day| {
+            day.calculate(date, time)["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["ts_code"] == code)
+                .cloned()
+                .ok_or("缺少 ETF 估值".into())
+        })?;
         add_order_totals(
             &mut row,
             u32::try_from(units).map_err(|_| "申赎单位数过大")?,

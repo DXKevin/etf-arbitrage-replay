@@ -11,9 +11,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 arrow-json = "54"
+arrow-array = "54"
+arrow-schema = "54"
 parquet = "54"
 
 [dev-dependencies]
 httpmock = "0.9"
-arrow-array = "54"
-arrow-schema = "54"

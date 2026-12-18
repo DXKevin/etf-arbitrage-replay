@@ -60,7 +60,7 @@ struct Frame {
     bids: [Level; 10],
     asks: [Level; 10],
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Market {
     frames: Vec<Frame>,
     error: Option<String>,
@@ -71,14 +71,13 @@ impl Market {
             .partition_point(|f| f.time <= time)
             .checked_sub(1)
     }
-    fn load(base: &str, date: &str, code: &str, asset: &str) -> Self {
+    fn load(chunk: &crate::replay_buffer::Chunk, code: &str, asset: &str) -> Self {
         let mut market = Self::default();
         let result = (|| -> Result<(), String> {
             let (symbol, exchange) = code.split_once('.').ok_or("证券代码格式错误")?;
             if !["SH", "SZ"].contains(&exchange) {
                 return Err("该市场盘口尚未接入".into());
             }
-            let client = QuantStoneClient::new(base).map_err(|e| e.to_string())?;
             let mut fields = vec![
                 "snapshot_time".to_string(),
                 "send_time".into(),
@@ -96,14 +95,11 @@ impl Market {
                     ));
                 }
             }
-            visit_options(
-                &client,
+            crate::replay_buffer::visit_symbol(
+                chunk,
                 &format!("zhongtai.cn.{asset}.l2_depth.{}", exchange.to_lowercase()),
-                &ReadOptions::new()
-                    .start(date)
-                    .end(date)
-                    .filter("symbol", symbol),
                 &fields.iter().map(String::as_str).collect::<Vec<_>>(),
+                symbol,
                 |row| {
                     let Some(time) = millis(&row) else {
                         return;
@@ -147,6 +143,81 @@ impl Market {
         market.frames.sort_by_key(|f| (f.time, f.sequence));
         market
     }
+}
+
+type MarketSlots = Mutex<HashMap<String, Arc<Mutex<(u32, Arc<Market>)>>>>;
+static MARKET_CACHE: OnceLock<MarketSlots> = OnceLock::new();
+fn cached_market(
+    base: &str,
+    date: &str,
+    code: &str,
+    asset: &str,
+    time: u32,
+) -> Result<Arc<Market>, String> {
+    let chunks = crate::replay_buffer::chunks(base, date, time)?;
+    let slot = MARKET_CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .entry(format!("{base}/{date}/{asset}/{code}"))
+        .or_default()
+        .clone();
+    let mut state = slot.lock().unwrap();
+    for chunk in chunks
+        .iter()
+        .filter(|c| c.end > state.0)
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        let next = Market::load(&chunk, code, asset);
+        let current = Arc::make_mut(&mut state.1);
+        current.frames.extend(next.frames);
+        current.error = next.error;
+        state.0 = chunk.end;
+    }
+    Ok(state.1.clone())
+}
+pub async fn depth_query(
+    State(base): State<String>,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+) -> crate::ApiResult {
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let date = params.get("date").ok_or("缺少日期")?;
+        let code = params.get("code").ok_or("缺少代码")?;
+        let time = params
+            .get("time")
+            .and_then(|t| t.parse::<u32>().ok())
+            .filter(|t| *t <= 54_000_000)
+            .ok_or("无效回放时间")?;
+        let market = cached_market(&base, date, code, "etf", time)?;
+        if let Some(error) = &market.error {
+            return Err(error.clone());
+        }
+        let row = market.at(time).map(|i| {
+            let frame = &market.frames[i];
+            let mut row = json!({"time":frame.time,"last_px":frame.last.map(|p|p as f64/SCALE)});
+            for (side, levels) in [("bid", frame.bids), ("offer", frame.asks)] {
+                for (i, level) in levels.iter().enumerate() {
+                    row[format!("{side}_price_{}", i + 1)] =
+                        json!((level.price > 0).then_some(level.price as f64 / SCALE));
+                    row[format!("{side}_qty_{}", i + 1)] = json!(level.quantity);
+                    row[format!("{side}_order_qty_{}", i + 1)] = json!(level.quantity);
+                }
+            }
+            row
+        });
+        Ok(json!({"code":code,"date":date,"row":row}))
+    })
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error":e.to_string()})),
+        )
+    })?;
+    result
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error":e}))))
 }
 
 #[derive(Clone)]
@@ -438,6 +509,7 @@ struct Session {
     opening: Option<settlement::Opening>,
     runtime: Runtime,
     markets: HashMap<String, Arc<Market>>,
+    streaming_markets: HashSet<String>,
     commands: Vec<Command>,
     cursor: usize,
     clock: u32,
@@ -630,7 +702,14 @@ impl Session {
         if self.markets.contains_key(code) {
             return;
         }
-        let market = Arc::new(Market::load(base, date, code, asset));
+        self.streaming_markets.insert(code.into());
+        let market = cached_market(base, date, code, asset, self.clock.min(54_000_000))
+            .unwrap_or_else(|error| {
+                Arc::new(Market {
+                    error: Some(error),
+                    ..Default::default()
+                })
+            });
         if let Some(i) = market.at(self.clock) {
             if let Some(price) = market.frames[..=i].iter().rev().find_map(|f| f.last) {
                 self.runtime.last_prices.insert(code.into(), price);
@@ -640,6 +719,19 @@ impl Session {
                 .insert(code.into(), (i, market.frames[i].clone()));
         }
         self.markets.insert(code.into(), market);
+    }
+    fn refresh_markets(&mut self, base: &str, date: &str, time: u32) -> Result<(), String> {
+        let codes: Vec<_> = self.streaming_markets.iter().cloned().collect();
+        for code in codes {
+            let asset = if code.starts_with('5') || code.starts_with("15") {
+                "etf"
+            } else {
+                "stock"
+            };
+            self.markets
+                .insert(code.clone(), cached_market(base, date, &code, asset, time)?);
+        }
+        Ok(())
     }
 }
 
@@ -767,7 +859,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         .ok_or("无效回放时间")? as u32;
     let account_lock = settlement::account_lock(&format!("{base}/{session}"));
     let _account_guard = account_lock.lock().unwrap();
-    let opening = settlement::opening(base, session, date);
+    let opening = settlement::opening(base, session, date)?;
     let key = format!("{base}/{session}/{date}");
     let slot = SESSIONS
         .get_or_init(Default::default)
@@ -822,6 +914,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         s.clock = 0;
         s.started = false;
     }
+    s.refresh_markets(base, date, time)?;
     s.runtime.settle(base, date, 0);
     s.advance(time);
     s.runtime.settle(base, date, time);
@@ -917,10 +1010,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                             (l.price > 0).then_some(l.price)
                         }),
                     };
-                    let error = market
-                        .error
-                        .clone()
-                        .or_else(|| market.frames.is_empty().then(|| "无当日盘口数据".into()));
+                    let error = market.error.clone();
                     s.next_id += 1;
                     specs.push(Spec {
                         id: s.next_id,
@@ -981,10 +1071,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                 s.load_market(base, date, &spec.code, &spec.asset);
                 let market = &s.markets[&spec.code];
                 spec.limit = quoted_price(market.at(time).map(|i| &market.frames[i]), &spec.rule);
-                spec.error = market
-                    .error
-                    .clone()
-                    .or_else(|| market.frames.is_empty().then(|| "无当日盘口数据".into()));
+                spec.error = market.error.clone();
                 spec.rule["retry_of"] = json!(id);
                 s.next_id += 1;
                 spec.id = s.next_id;

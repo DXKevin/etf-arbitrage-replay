@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { tradingTime, advanceTradingClock } from './trading-clock';
 import VirtualEtfTable from './VirtualEtfTable';
 import { useLoadProgress } from './useLoadProgress';
@@ -6,28 +6,37 @@ import { useIopv } from './useIopv';
 import { useWatchlist } from './useWatchlist';
 import { useExecution } from './useExecution';
 import PanelDivider from './PanelDivider';
-import { snapshotMillis, latestSnapshot } from './replay-clock';
+import { clockText } from './replay-clock';
+import { useReplayBuffer } from './useReplayBuffer';
 import RealTradePanel from './RealTradePanel';
-import { dataset, read, show, snapshotTime, type Row } from './real-data';
+import { dataset, read, show, type Row } from './real-data';
 
 export default function RealApp() {
   const [date, setDate] = useState(() => new URLSearchParams(window.location.search).get('date') || '2025-11-13');
   const [basic, setBasic] = useState<Row[]>([]), [pcfs, setPcfs] = useState<Row[]>([]);
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('etf') || '510300.SH'), [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false), [errors, setErrors] = useState<string[]>([]);
-  const [depth, setDepth] = useState<Row[]>([]), [depthStatus, setDepthStatus] = useState('尚未加载');
+  const [current, setCurrent] = useState<Row | null>(null), [depthStatus, setDepthStatus] = useState('尚未加载');
   const [clock, setClock] = useState(34200000), [playing, setPlaying] = useState(false), [speed, setSpeed] = useState(1);
   const reload = 0;
-  const seek = useCallback((time: number) => { setPlaying(false); setClock(tradingTime(time)); }, []);
+  const [pendingSeek, setPendingSeek] = useState<number | null>(null);
+  const buffer = useReplayBuffer(date, pendingSeek ?? clock);
+  const bufferedUntil = buffer?.buffered_until ?? 0;
+  const ready = bufferedUntil >= clock;
+  const buffering = !ready || pendingSeek != null || (playing && clock >= bufferedUntil);
+  const latestClock = useRef(clock); latestClock.current = clock;
+  const latestBuffer = useRef(bufferedUntil); latestBuffer.current = bufferedUntil;
+  useEffect(() => { if (pendingSeek != null && bufferedUntil >= pendingSeek) { setClock(pendingSeek); setPendingSeek(null); } }, [bufferedUntil, pendingSeek]);
+  const seek = useCallback((time: number) => { setPlaying(false); setPendingSeek(tradingTime(time)); }, []);
   const pause = useCallback(() => setPlaying(false), []);
   const resume = useCallback(() => setPlaying(true), []);
-  const changeDate = useCallback((value: string) => { if (!value) return; setDate(value); setPlaying(false); setClock(34200000); }, []);
+  const changeDate = useCallback((value: string) => { if (!value) return; setDate(value); setPlaying(false); setPendingSeek(null); setClock(34200000); }, []);
   const togglePlaying = useCallback(() => { if (clock >= 54000000) setClock(34200000); setPlaying(v => !v); }, [clock]);
-  const execution = useExecution(date, clock);
+  const execution = useExecution(date, clock, ready && pendingSeek == null);
   const { codes: favorites, onlyFavorites, toggleFavorite, setOnlyFavorites } = useWatchlist();
   const { valuations, error: iopvError, loading: marketLoading, seeking } = useIopv(date, clock, reload);
   const iopvProgress = useLoadProgress(date, 'iopv', marketLoading, reload);
-  const depthProgress = useLoadProgress(date, `read:${dataset.depth(selected.endsWith('SH') ? 'sh' : 'sz')}:${selected.split('.')[0]}`, depthStatus === '加载中', reload);
+
   const [sort, setSort] = useState('ts_code'), [descending, setDescending] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -47,17 +56,21 @@ export default function RealApp() {
     return () => controller.abort();
   }, [date, reload]);
   useEffect(() => {
-    const controller = new AbortController();
-    setDepth([]);
-    setDepthStatus('加载中');
-    read(dataset.depth(selected.endsWith('SH') ? 'sh' : 'sz'), { start: date, end: date, symbol: selected.split('.')[0] }, controller.signal)
-      .then(rows => {
-        if (controller.signal.aborted) return;
-        rows = rows.filter(row => Number.isFinite(snapshotMillis(row)));
-        rows.sort((a, b) => snapshotMillis(a) - snapshotMillis(b) || Number(a.source_row_no ?? a.record_no ?? 0) - Number(b.source_row_no ?? b.record_no ?? 0));
-        setDepth(rows); setDepthStatus(rows.length ? '' : '该日期 / 标的无 L2 记录');
-      }).catch(e => { if (!controller.signal.aborted) setDepthStatus(String(e)); });
-    return () => controller.abort();
+    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>; let previous = -1;
+    setCurrent(null); setDepthStatus('加载中');
+    async function update() {
+      const time = Math.floor(latestClock.current);
+      if (time <= latestBuffer.current && time !== previous) {
+        try {
+          const response = await fetch('/api/replay-depth?' + new URLSearchParams({ date, code: selected, time: String(time) }), { signal: controller.signal });
+          const body = await response.json();
+          if (!response.ok) throw Error(body.error || response.statusText);
+          if (!controller.signal.aborted) { setCurrent(body.row); setDepthStatus(body.row ? '' : '当前时刻尚无快照'); previous = time; }
+        } catch (error) { if (!controller.signal.aborted) setDepthStatus(String(error)); }
+      }
+      if (!controller.signal.aborted) timer = setTimeout(update, 250);
+    }
+    void update(); return () => { controller.abort(); clearTimeout(timer); };
   }, [selected, date, reload]);
   useEffect(() => {
     if (!playing) return;
@@ -66,10 +79,10 @@ export default function RealApp() {
       const now = performance.now();
       const elapsed = now - previous;
       previous = now;
-      setClock(t => advanceTradingClock(t, elapsed * speed));
+      setClock(t => pendingSeek != null || latestBuffer.current < t ? t : Math.min(advanceTradingClock(t, elapsed * speed), latestBuffer.current));
     }, 100);
     return () => clearInterval(timer);
-  }, [playing, speed]);
+  }, [playing, speed, pendingSeek]);
   useEffect(() => { if (clock >= 54000000) setPlaying(false); }, [clock]);
   const rows = useMemo(() => {
     const map = new Map<string, Row>();
@@ -94,9 +107,6 @@ export default function RealApp() {
   }, [basic, pcfs, date, search, sort, descending, valuations, favorites, onlyFavorites]);
   const selectedBasic = basic.find(r => r.ts_code === selected);
   const pcf = pcfs.filter(r => r.ts_code === selected).sort((a,b) => String(b.trade_date).localeCompare(String(a.trade_date)))[0];
-  const times = useMemo(() => depth.map(snapshotMillis), [depth]);
-  const frame = latestSnapshot(times, clock);
-  const current = depth[frame];
   const market = selected.endsWith('SH') ? 'sh' : 'sz';
   const select = useCallback((code: string) => setSelected(code), []);
   const changeSort = useCallback((key: string) => {
@@ -107,19 +117,20 @@ export default function RealApp() {
     <main>
       <header className="workspace-topbar"><strong>ETF 套利回放</strong></header>
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
+      {buffer?.error && <div role="alert" className="data-error">行情缓冲：{buffer.error}</div>}
       {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}
       <div className="console-grid">
         <section className="panel market-panel"><div className="market-toolbar">
-          {(seeking || loading || marketLoading || depthStatus === "加载中") && <small className="pending" role="status">{seeking ? "正在定位回放…" : marketLoading ? `加载行情 · ${iopvProgress}` : depthStatus === "加载中" ? `加载盘口 · ${depthProgress}` : "加载 PCF"}</small>}
+          {(seeking || loading || marketLoading || depthStatus === "加载中") && <small className="pending" role="status">{seeking ? "正在定位回放…" : marketLoading ? `加载行情 · ${iopvProgress}` : depthStatus === "加载中" ? '加载盘口' : "加载 PCF"}</small>}
           <button className={!onlyFavorites ? 'active' : ''} aria-pressed={!onlyFavorites} onClick={() => setOnlyFavorites(false)}>全部</button>
           <button className={onlyFavorites ? 'active' : ''} aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(true)}>自选</button>
           <input aria-label="搜索 ETF" placeholder="代码 / 名称" value={search} onChange={e => setSearch(e.target.value)}/><span>{rows.length} 只</span>
         </div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}
           favorites={favorites} onToggleFavorite={toggleFavorite} emptyContent={onlyFavorites ? <><span>{search ? '无匹配自选' : '暂无当日有 PCF 的自选标的'}</span><button onClick={() => { setOnlyFavorites(false); setSearch(''); }}>添加标的</button></> : undefined}/></section>
         <PanelDivider/>
-        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} clock={clock} reload={reload} execution={execution} onSeek={seek} onPause={pause} playing={playing} speed={speed} onPlay={togglePlaying} onResume={resume} onSpeed={setSpeed} onDate={changeDate}/>
+        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} clock={clock} reload={reload} execution={execution} bufferedUntil={bufferedUntil} buffering={buffering} pendingSeek={pendingSeek} onSeek={seek} onPause={pause} playing={playing} speed={speed} onPlay={togglePlaying} onResume={resume} onSpeed={setSpeed} onDate={changeDate}/>
           <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div>
-          <div className={"real-book-meta" + (depthStatus === "加载中" ? " pending" : "")} role="status" title={depthStatus === '加载中' ? `加载 ETF L2 · ${depthProgress}` : depthStatus || undefined}>{depthStatus ? (depthStatus === '加载中' ? `加载 ETF L2 · ${depthProgress}` : depthStatus) : current ? snapshotTime(current) : depth.length ? '当前时刻尚无快照' : '尚无盘口'}</div>
+          <div className={"real-book-meta" + (depthStatus === '加载中' ? ' pending' : '')} role="status">{depthStatus || (current ? `${date} ${clockText(Number(current.time))}` : '尚无盘口')}</div>
           <table className="real-book stacked-book"><thead><tr><th>档位</th><th>价格</th><th>数量</th></tr></thead><tbody>{[10,9,8,7,6,5,4,3,2,1].map(n => <tr key={'ask'+n}><td>卖 {n}</td><td className="negative">{show(current?.['offer_price_'+n])}</td><td>{show(current?.[(market==='sh'?'offer_order_qty_':'offer_qty_')+n])}</td></tr>)}<tr className="book-midpoint"><td>最新</td><td>{show(current?.last_px)}</td><td></td></tr>{[1,2,3,4,5,6,7,8,9,10].map(n => <tr key={'bid'+n}><td>买 {n}</td><td className="positive">{show(current?.['bid_price_'+n])}</td><td>{show(current?.[(market==='sh'?'bid_order_qty_':'bid_qty_')+n])}</td></tr>)}</tbody></table>
           </section>
         </div></div>

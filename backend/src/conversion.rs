@@ -419,6 +419,12 @@ mod tests {
         let mut s = Session::default();
         let mut p = plan();
         p.basket = vec![json!({"sub_flag":"必须","sca":10})];
+        // This test exercises conversion replay, independently of external market loading.
+        s.markets
+            .insert("TEST.SH".into(), Arc::new(Market::default()));
+        for (code, _) in &p.stocks {
+            s.markets.insert(code.clone(), Arc::new(Market::default()));
+        }
         s.plans.insert("TEST.SH".into(), p);
         SESSIONS
             .get_or_init(Default::default)
