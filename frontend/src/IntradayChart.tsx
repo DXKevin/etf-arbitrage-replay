@@ -5,7 +5,7 @@ import './intraday.css';
 import { tradingClock, tradingElapsed } from './trading-clock';
 type Point = { time: number; price: number | null; iopv: number | null; premium_rate: number | null };
 type Series = { code: string; date: string; points: Point[]; axis: { price: number; percent: number | null }[] };
-export type ChartProps = { code: string; date: string; clock: number; reload: number; onSeek: (time: number) => void; onPause: () => void; playing: boolean; speed: number; onPlay: () => void; onSpeed: (speed: number) => void; onDate: (date: string) => void };
+export type ChartProps = { code: string; date: string; clock: number; reload: number; onSeek: (time: number) => void; onPause: () => void; playing: boolean; speed: number; onPlay: () => void; onResume: () => void; onSpeed: (speed: number) => void; onDate: (date: string) => void };
 const minute = (t: number) => t <= 41400000 ? (t - 34200000) / 60000 : 120 + (t - 46800000) / 60000;
 export default function IntradayChart({ code, date, clock, reload, onSeek, onPause, playing, speed, onPlay, onSpeed, onDate }: ChartProps) {
   const [scrub, setScrub] = useState<number | null>(null);

@@ -12,7 +12,6 @@ import type { Execution } from './useExecution';
 export default function RealTradePanel({ code, date, name, pcf, clock, reload, execution, ...playback }: {
   code: string; date: string; name: string; pcf?: Row; clock: number; reload: number; execution: Execution;
 } & ChartProps) {
-  const playing = useRef(playback.playing); playing.current = playback.playing;
   const [fees, setFees] = useState(savedFees);
   const [feesOpen, setFeesOpen] = useState(false);
   const [direction, setDirection] = useState('申购');
@@ -76,9 +75,9 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
         <button className="primary" disabled={executionLocked || estimatePending || referencePending || !quotes || !pcf} onClick={async () => {
           if (!quotes || starting.current || executionLocked) return;
           starting.current = true;
-          playback.onPause();
+          playback.onResume();
           try {
-            if (await execution.startCycle(code, units, direction, quotes, fees) && !playing.current) playback.onPlay();
+            await execution.startCycle(code, units, direction, quotes, fees);
           } finally { starting.current = false; }
         }}>一键执行</button>
       </div>

@@ -8,6 +8,14 @@ impl Default for Capital {
     }
 }
 impl Runtime {
+    pub(super) fn equity(&self) -> Option<f64> {
+        let mut total = amount(self.capital.0 + self.received - self.spent);
+        for (code, qty) in self.positions.iter().filter(|(_, q)| **q > 0) {
+            total += amount(*self.last_prices.get(code)? as u128 * *qty as u128);
+        }
+        Some(total + self.settlements.iter().map(|s| s.pending()).sum::<f64>())
+    }
+
     pub(super) fn frozen_cash(&self) -> u128 {
         self.orders
             .iter()
@@ -147,5 +155,114 @@ mod tests {
         let a = handle(base, request("reset", "4", T - 1)).unwrap();
         assert_eq!(a["account"]["initial_capital"], 1234.56);
         assert_eq!(a["account"]["configurable"], true);
+    }
+}
+
+#[cfg(test)]
+mod curve_tests {
+    use super::*;
+    const T: u32 = 34_200_000;
+    fn session() -> Session {
+        let mut s = Session::default();
+        let frame = |time, last| Frame {
+            time,
+            sequence: time as u64,
+            last: price(last),
+            bids: [Level::default(); 10],
+            asks: [Level {
+                price: price(10.).unwrap(),
+                quantity: 100,
+            }; 10],
+        };
+        s.markets.insert(
+            "TEST.SH".into(),
+            Arc::new(Market {
+                frames: vec![
+                    frame(T, 10.),
+                    frame(T + 60_000, 11.),
+                    frame(T + 120_000, 9.),
+                ],
+                error: None,
+            }),
+        );
+        s.advance(T);
+        s.append(Action::Submit(vec![Spec {
+            id: 1,
+            batch: 1,
+            etf: "TEST.SH".into(),
+            code: "TEST.SH".into(),
+            asset: "etf".into(),
+            buy: true,
+            quantity: 100,
+            limit: price(10.),
+            error: None,
+            rule: json!({"mode":"fixed","price":10}),
+        }]));
+        s
+    }
+    #[test]
+    fn minute_curve_has_mark_to_market_pnl_and_jump_rewind_are_identical() {
+        let mut jump = session();
+        jump.advance(T + 120_000);
+        assert_eq!(
+            jump.pnl_view(),
+            json!([{"time":T,"pnl":0.},{"time":T+60_000,"pnl":100.},{"time":T+120_000,"pnl":-100.}])
+        );
+        let expected = jump.pnl_view();
+        let mut stepped = session();
+        for time in (T..=T + 120_000).step_by(1000) {
+            stepped.advance(time);
+        }
+        assert_eq!(stepped.pnl_view(), expected);
+        jump.advance(T + 30_000);
+        assert!(
+            jump.pnl_view()
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["time"].as_u64().unwrap() <= u64::from(T + 30_000))
+        );
+        jump.advance(T + 120_000);
+        assert_eq!(jump.pnl_view(), expected);
+        jump.runtime.last_prices.clear();
+        assert!(jump.pnl_value().is_none());
+        jump.advance(46_800_000);
+        assert!(
+            jump.pnl
+                .keys()
+                .all(|t| *t <= 41_400_000 || *t >= 46_800_000)
+        );
+    }
+    #[test]
+    fn history_sends_only_appends_and_invalidates_on_rewind_or_branch() {
+        let mut s = Session::default();
+        s.advance(T);
+        s.runtime.logs = (0..100_000)
+            .map(|i| json!({"time":T,"message":i.to_string()}))
+            .collect();
+        let full = s.response(&json!({"history":{}}));
+        assert_eq!(full["history_mode"], "replace");
+        assert_eq!(full["logs"].as_array().unwrap().len(), 100_000);
+        let request = json!({"history":{"revision":s.revision,"time":T,"fills":0,"logs":100_000,"conversions":0}});
+        s.runtime.logs.push(json!({"time":T,"message":"new"}));
+        let delta = s.response(&request);
+        assert_eq!(delta["history_mode"], "append");
+        assert_eq!(delta["logs"].as_array().unwrap().len(), 1);
+        assert_eq!(delta["logs"][0]["message"], "new");
+        s.advance(T - 1);
+        assert_eq!(s.response(&request)["history_mode"], "replace");
+    }
+    #[test]
+    fn unchanged_orders_are_omitted_but_changed_orders_are_sent() {
+        let mut s = session();
+        let request = json!({"history":{"revision":s.revision,"time":T,"fills":s.runtime.fills.len(),"logs":s.runtime.logs.len(),"conversions":0,"orders":s.order_signature()}});
+        let unchanged = s.response(&request);
+        assert_eq!(unchanged["orders_unchanged"], true);
+        assert_eq!(unchanged["orders"], json!([]));
+        s.runtime.orders[0].requeues += 1;
+        let changed = s.response(&request);
+        assert_eq!(changed["orders_unchanged"], false);
+        assert_eq!(changed["orders"].as_array().unwrap().len(), 1);
+        assert_eq!(changed["orders"][0]["requeues"], 1);
     }
 }

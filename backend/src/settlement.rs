@@ -229,6 +229,14 @@ pub(super) struct Opening {
     settlements: Vec<Settlement>,
 }
 impl Opening {
+    pub(super) fn equity(&self) -> Option<f64> {
+        let mut value = amount(self.capital.0 + self.received - self.spent);
+        for (code, qty) in self.positions.iter().filter(|(_, q)| **q > 0) {
+            value += amount(*self.last_prices.get(code)? as u128 * *qty as u128);
+        }
+        Some(value + self.settlements.iter().map(|s| s.pending()).sum::<f64>())
+    }
+
     fn from_runtime(r: &Runtime) -> Self {
         Self {
             capital: r.capital,
@@ -281,6 +289,8 @@ pub(super) fn opening(base: &str, session: &str, date: &str) -> Option<Opening> 
     for (day, slot) in days {
         let mut s = slot.lock().unwrap();
         if s.opening != previous {
+            s.pnl.clear();
+            s.revision += 1;
             s.runtime = previous
                 .as_ref()
                 .map(|o: &Opening| o.runtime())
@@ -467,5 +477,17 @@ mod tests {
         let cleared = handle(base, request("2025-11-18", 34_200_000)).unwrap();
         assert_eq!(cleared["account"]["cash_substitutions"], json!([]));
         assert_eq!(cleared["account"]["cash_balance"], 10_000_000.);
+    }
+    #[test]
+    fn daily_pnl_uses_carried_equity_instead_of_initial_capital() {
+        let mut prior = Runtime::default();
+        prior.received = 500_000_000;
+        let mut s = Session::default();
+        s.opening = Some(Opening::from_runtime(&prior));
+        s.runtime = s.opening.as_ref().unwrap().runtime();
+        assert_eq!(s.pnl_value(), Some(0.));
+        s.runtime.received += 20_000_000;
+        assert_eq!(s.pnl_value(), Some(20.));
+        assert_eq!(s.runtime.account_view()["pnl"], 520.);
     }
 }

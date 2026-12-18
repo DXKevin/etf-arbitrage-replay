@@ -1,0 +1,10 @@
+.virtual-records { overflow-anchor:none; contain:layout paint; }
+.virtual-records table { border-collapse:separate; border-spacing:0; width:100%; }
+.virtual-records thead tr,.virtual-records tbody tr:not(.row-spacer) { height:30px; }
+.virtual-records th,.virtual-records td { height:30px; box-sizing:border-box; white-space:nowrap; padding:3px 8px; border-top:0; border-bottom:1px solid #e5ebe7; }
+.virtual-records td .order-reason { display:inline-block; max-width:320px; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+.virtual-records .row-spacer td { padding:0; border:0; line-height:0; }
+.execution-scroll.virtual-records th,.execution-scroll.virtual-records td { padding:3px 8px; line-height:20px; }
+.execution-scroll.virtual-records td button { height:22px; padding:1px 6px; vertical-align:middle; }
+.execution-scroll.virtual-records .row-spacer td { padding:0; border:0; line-height:0; }
+.etf-details:not(.etf-dialog .etf-details) .real-basket .virtual-records { height:calc(100dvh - 340px); min-height:240px; }

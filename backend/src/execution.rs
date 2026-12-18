@@ -403,16 +403,38 @@ impl Runtime {
         }
     }
     fn view(&self, time: u32) -> Value {
-        let orders: Vec<_> = self.orders.iter().rev().map(|o| json!({"id":o.spec.id,"batch":o.spec.batch,"etf":o.spec.etf,"code":o.spec.code,"asset":o.spec.asset,"side":if o.spec.buy {"买入"}else{"卖出"},"time":o.time,
-            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"requeues":o.requeues,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !self.cycle_unfinished() && !self.orders.iter().any(|r|r.spec.rule["retry_of"]==o.spec.id)})).collect();
-        let fills: Vec<_> = self.fills.iter().enumerate().rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
-        let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":self.frozen(code),"available":self.available(code)})).collect();
-        json!({"account":self.account_view(),"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
+        self.view_from(time, 0, 0, 0, true)
+    }
+    fn view_from(
+        &self,
+        time: u32,
+        fill_start: usize,
+        log_start: usize,
+        conversion_start: usize,
+        include_orders: bool,
+    ) -> Value {
+        let retried: HashSet<u64> = self
+            .orders
+            .iter()
+            .filter_map(|o| o.spec.rule["retry_of"].as_u64())
+            .collect();
+        let cycle_unfinished = self.cycle_unfinished();
+        let orders: Vec<_> = self.orders.iter().rev().filter(|_| include_orders).map(|o| json!({"id":o.spec.id,"batch":o.spec.batch,"etf":o.spec.etf,"code":o.spec.code,"asset":o.spec.asset,"side":if o.spec.buy {"买入"}else{"卖出"},"time":o.time,
+            "quantity":o.spec.quantity,"filled":o.filled,"remaining":o.spec.quantity-o.filled,"requeues":o.requeues,"limit":o.spec.limit.map(|p|p as f64/SCALE),"average":(o.filled>0).then(||amount(o.amount)/o.filled as f64),"amount":amount(o.amount),"status":o.status,"reason":o.reason,"cancelable":o.active(),"retryable":matches!(o.status,"已拒绝"|"已撤单") && !cycle_unfinished && !retried.contains(&o.spec.id)})).collect();
+        let fills: Vec<_> = self.fills.iter().enumerate().skip(fill_start).rev().map(|(i,f)|json!({"id":i+1,"order":f.order,"code":f.code,"side":if f.buy {"买入"}else{"卖出"},"time":f.time,"snapshot_time":f.snapshot_time,"source_sequence":f.sequence,"price":f.price as f64/SCALE,"quantity":f.quantity,"amount":amount(f.price as u128*f.quantity as u128),"level":f.level})).collect();
+        let mut frozen = HashMap::<&str, u64>::new();
+        for o in self.orders.iter().filter(|o| !o.spec.buy && o.active()) {
+            *frozen.entry(&o.spec.code).or_default() += o.spec.quantity - o.filled;
+        }
+        let positions: Vec<_> = self.positions.iter().filter(|(_,q)|**q>0).map(|(code,qty)|json!({"code":code,"quantity":qty,"frozen":frozen.get(code.as_str()).copied().unwrap_or(0),"available":qty.saturating_sub(frozen.get(code.as_str()).copied().unwrap_or(0))})).collect();
+        json!({"account":self.account_view(),"time":time,"orders":orders,"fills":fills,"cycles":self.cycles.iter().rev().map(|c|c.view()).collect::<Vec<_>>(),"conversions":self.conversions.iter().skip(conversion_start).rev().collect::<Vec<_>>(),"positions":positions,"logs":self.logs.iter().skip(log_start).rev().collect::<Vec<_>>(),"spent":amount(self.spent),"received":amount(self.received),"cash_flow":amount(self.received)-amount(self.spent)})
     }
 }
 
 #[derive(Default)]
 struct Session {
+    pnl: BTreeMap<u32, Option<f64>>,
+    revision: u64,
     opening: Option<settlement::Opening>,
     runtime: Runtime,
     markets: HashMap<String, Arc<Market>>,
@@ -430,10 +452,90 @@ impl Session {
         let mut result = self.runtime.view(self.clock);
         result["account"]["configurable"] =
             json!(self.commands.is_empty() && self.opening.is_none());
+        result["pnl_series"] = self.pnl_view();
         result
+    }
+    fn order_signature(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.runtime.cycle_unfinished().hash(&mut hash);
+        for o in &self.runtime.orders {
+            (
+                o.spec.id,
+                o.spec.batch,
+                o.time,
+                o.filled,
+                o.amount,
+                o.requeues,
+                o.spec.limit,
+                o.spec.quantity,
+                o.status,
+                &o.reason,
+                o.spec.rule["retry_of"].as_u64(),
+            )
+                .hash(&mut hash);
+        }
+        format!("{:x}", hash.finish())
+    }
+    fn response(&self, body: &Value) -> Value {
+        if body.get("history").is_none() {
+            return self.view();
+        }
+        let h = &body["history"];
+        let lengths = [
+            self.runtime.fills.len(),
+            self.runtime.logs.len(),
+            self.runtime.conversions.len(),
+        ];
+        let starts = ["fills", "logs", "conversions"].map(|k| h[k].as_u64().unwrap_or(0) as usize);
+        let append = h["revision"].as_u64() == Some(self.revision)
+            && h["time"].as_u64().is_some_and(|t| t <= self.clock as u64)
+            && starts.iter().zip(lengths).all(|(a, b)| *a <= b);
+        let order_signature = self.order_signature();
+        let keep_orders = append && h["orders"].as_str() == Some(order_signature.as_str());
+        let mut result = if append {
+            self.runtime
+                .view_from(self.clock, starts[0], starts[1], starts[2], !keep_orders)
+        } else {
+            self.runtime.view(self.clock)
+        };
+        result["account"]["configurable"] =
+            json!(self.commands.is_empty() && self.opening.is_none());
+        result["pnl_series"] = self.pnl_view();
+        result["history_mode"] = json!(if append { "append" } else { "replace" });
+        result["history_revision"] = json!(self.revision);
+        result["orders_signature"] = json!(order_signature);
+        result["orders_unchanged"] = json!(keep_orders);
+        result
+    }
+    fn pnl_value(&self) -> Option<f64> {
+        let baseline = self
+            .opening
+            .as_ref()
+            .map(|o| o.equity())
+            .unwrap_or(Some(amount(self.runtime.capital.0)));
+        self.runtime
+            .equity()
+            .zip(baseline)
+            .map(|(v, start)| v - start)
+    }
+    fn pnl_view(&self) -> Value {
+        let mut points: Vec<_> = self
+            .pnl
+            .iter()
+            .filter(|(t, _)| **t <= self.clock)
+            .map(|(time, pnl)| json!({"time":time,"pnl":pnl}))
+            .collect();
+        if points.last().is_some_and(|p| p["time"] == self.clock) {
+            points.pop();
+        }
+        points.push(json!({"time":self.clock,"pnl":self.pnl_value()}));
+        json!(points)
     }
     fn advance(&mut self, target: u32) {
         if target < self.clock {
+            self.pnl.clear();
+            self.revision += 1;
             let capital = self.runtime.capital;
             self.runtime = self
                 .opening
@@ -466,6 +568,15 @@ impl Session {
             }
             events.push((c.time, 1, String::new(), i));
         }
+        // Fixed minute boundaries give the same curve when jumping or playing frame by frame.
+        for time in (34_200_000..=41_400_000)
+            .step_by(60_000)
+            .chain((46_800_000..=54_000_000).step_by(60_000))
+        {
+            if time <= target && (!self.started || time > self.clock) {
+                events.push((time, 2, String::new(), 0));
+            }
+        }
         events.sort();
         let mut events = events.into_iter().peekable();
         while let Some((time, kind, code, i)) = events.next() {
@@ -478,7 +589,7 @@ impl Session {
                     .books
                     .insert(code.clone(), (i, self.markets[&code].frames[i].clone()));
                 self.runtime.match_code(&code, time);
-            } else {
+            } else if kind == 1 {
                 // Live requests advance through this instant before appending their command.
                 self.runtime.run_requotes(time, true);
                 self.runtime.apply(&self.commands[i]);
@@ -489,6 +600,9 @@ impl Session {
             if events.peek().is_none_or(|next| next.0 != time) {
                 self.runtime.run_requotes(time, true);
             }
+            if kind == 2 {
+                self.pnl.insert(time, self.pnl_value());
+            }
         }
         self.runtime.run_requotes(target, true);
         self.clock = target;
@@ -496,6 +610,9 @@ impl Session {
     }
     fn append(&mut self, action: Action) {
         // A new action after a rewind creates a new branch, discarding future commands.
+        if self.cursor < self.commands.len() {
+            self.revision += 1;
+        }
         self.commands.truncate(self.cursor);
         let command = Command {
             time: self.clock,
@@ -505,6 +622,9 @@ impl Session {
         self.runtime.tick_cycles(self.clock);
         self.commands.push(command);
         self.cursor += 1;
+        if self.clock % 60_000 == 0 {
+            self.pnl.insert(self.clock, self.pnl_value());
+        }
     }
     fn load_market(&mut self, base: &str, date: &str, code: &str, asset: &str) {
         if self.markets.contains_key(code) {
@@ -658,6 +778,8 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         .clone();
     let mut s = slot.lock().unwrap();
     if s.opening != opening {
+        s.pnl.clear();
+        s.revision += 1;
         s.runtime = opening
             .as_ref()
             .map(|o| o.runtime())
@@ -686,6 +808,8 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         }
     }
     if time < s.clock {
+        s.pnl.clear();
+        s.revision += 1;
         s.runtime = s
             .opening
             .as_ref()
@@ -704,7 +828,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
     if action != "advance" {
         let request = string(&body, "request_id")?;
         if s.requests.contains(request) {
-            return Ok(s.view());
+            return Ok(s.response(&body));
         }
         match action {
             "configure_account" => {
@@ -922,9 +1046,11 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
             "reset" => {
                 let capital = s.runtime.capital;
                 let opening = s.opening.clone();
+                let revision = s.revision + 1;
                 let markets = std::mem::take(&mut s.markets);
                 *s = Session::default();
                 s.markets = markets;
+                s.revision = revision;
                 s.runtime = opening
                     .as_ref()
                     .map(|o| o.runtime())
@@ -941,7 +1067,12 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         }
         s.requests.insert(request.into());
     }
-    Ok(s.view())
+    if s.clock % 60_000 == 0 {
+        let value = s.pnl_value();
+        let clock = s.clock;
+        s.pnl.insert(clock, value);
+    }
+    Ok(s.response(&body))
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ export default function RealApp() {
   const reload = 0;
   const seek = useCallback((time: number) => { setPlaying(false); setClock(tradingTime(time)); }, []);
   const pause = useCallback(() => setPlaying(false), []);
+  const resume = useCallback(() => setPlaying(true), []);
   const changeDate = useCallback((value: string) => { if (!value) return; setDate(value); setPlaying(false); setClock(34200000); }, []);
   const togglePlaying = useCallback(() => { if (clock >= 54000000) setClock(34200000); setPlaying(v => !v); }, [clock]);
   const execution = useExecution(date, clock);
@@ -116,7 +117,7 @@ export default function RealApp() {
         </div><VirtualEtfTable rows={rows} selected={selected} loading={loading} sort={sort} descending={descending} onSelect={select} onSort={changeSort}
           favorites={favorites} onToggleFavorite={toggleFavorite} emptyContent={onlyFavorites ? <><span>{search ? '无匹配自选' : '暂无当日有 PCF 的自选标的'}</span><button onClick={() => { setOnlyFavorites(false); setSearch(''); }}>添加标的</button></> : undefined}/></section>
         <PanelDivider/>
-        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} clock={clock} reload={reload} execution={execution} onSeek={seek} onPause={pause} playing={playing} speed={speed} onPlay={togglePlaying} onSpeed={setSpeed} onDate={changeDate}/>
+        <div className="detail-container"><div className="detail-area"><RealTradePanel key={selected + date} code={selected} date={date} name={String(selectedBasic?.csname ?? pcf?.etf_name ?? selected)} pcf={pcf} clock={clock} reload={reload} execution={execution} onSeek={seek} onPause={pause} playing={playing} speed={speed} onPlay={togglePlaying} onResume={resume} onSpeed={setSpeed} onDate={changeDate}/>
           <section className="panel real-depth"><div className="panel-heading"><h2>ETF L2 盘口</h2><span>跟随回放时钟</span></div>
           <div className={"real-book-meta" + (depthStatus === "加载中" ? " pending" : "")} role="status" title={depthStatus === '加载中' ? `加载 ETF L2 · ${depthProgress}` : depthStatus || undefined}>{depthStatus ? (depthStatus === '加载中' ? `加载 ETF L2 · ${depthProgress}` : depthStatus) : current ? snapshotTime(current) : depth.length ? '当前时刻尚无快照' : '尚无盘口'}</div>
           <table className="real-book stacked-book"><thead><tr><th>档位</th><th>价格</th><th>数量</th></tr></thead><tbody>{[10,9,8,7,6,5,4,3,2,1].map(n => <tr key={'ask'+n}><td>卖 {n}</td><td className="negative">{show(current?.['offer_price_'+n])}</td><td>{show(current?.[(market==='sh'?'offer_order_qty_':'offer_qty_')+n])}</td></tr>)}<tr className="book-midpoint"><td>最新</td><td>{show(current?.last_px)}</td><td></td></tr>{[1,2,3,4,5,6,7,8,9,10].map(n => <tr key={'bid'+n}><td>买 {n}</td><td className="positive">{show(current?.['bid_price_'+n])}</td><td>{show(current?.[(market==='sh'?'bid_order_qty_':'bid_qty_')+n])}</td></tr>)}</tbody></table>
