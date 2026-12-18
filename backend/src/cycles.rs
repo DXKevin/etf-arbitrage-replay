@@ -546,6 +546,22 @@ mod tests {
             price(1.60)
         );
     }
+    #[test]
+    fn automatic_close_stops_incomplete_cycle_without_discarding_filled_positions() {
+        let mut s = limit_session("禁止");
+        start(&mut s, true);
+        assert_eq!(s.runtime.available("STOCK.SH"), 1);
+        s.advance(54_000_000);
+        s.auto_close_with(|_| settlement::PostClose::default());
+        assert_eq!(s.runtime.cycles[0].status, "已停止");
+        assert!(s.runtime.orders.iter().all(|o| !o.active()));
+        assert_eq!(s.runtime.available("STOCK.SH"), 1);
+        assert_eq!(s.runtime.frozen_cash(), 0);
+        let end = s.view();
+        s.advance(T - 1);
+        s.advance(54_000_000);
+        assert_eq!(s.view(), end);
+    }
     fn limit_session(flag: &str) -> Session {
         let mut s = session();
         let plan = s.plans.get_mut("ETF.SH").unwrap();

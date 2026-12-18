@@ -103,6 +103,9 @@ impl Settlement {
         cash_row["sca"] = json!(latest * quantity as f64);
         Self::prepare(&cash_row, plan, id, etf, date, true, 1, fees)
     }
+    pub(super) fn is_settled(&self) -> bool {
+        self.status == "已结算"
+    }
     pub(super) fn frozen(&self) -> u128 {
         if self.frozen_margin && self.status != "已结算" {
             (self.margin * SCALE).round() as u128
@@ -484,6 +487,7 @@ pub(super) fn opening(base: &str, session: &str, date: &str) -> Result<Option<Op
         s.refresh_markets(base, &day, 54_000_000)?;
         s.advance(54_000_000);
         s.runtime.settle(base, &day, 54_000_000);
+        s.auto_close(base);
         if !s.commands.is_empty()
             || s.opening.is_some()
             || s.runtime.capital.0 != account::Capital::default().0
@@ -599,6 +603,64 @@ mod tests {
         body["time"] = json!(54_000_000);
         let first = handle("close-test", body.clone()).unwrap();
         assert_eq!(handle("close-test", body).unwrap(), first);
+    }
+
+    #[test]
+    fn automatic_close_updates_only_final_pnl_point_and_replays_once() {
+        let mut r = Runtime::default();
+        r.settlements.push(item(true, 1));
+        r.spent = 8_089_000_000;
+        r.conversions.push(json!({"id":1,"date":"2025-11-13","code":"510300.SH","direction":"申购","status":"已完成","units":2,"cash_component":20}));
+        let data = PostClose {
+            closes: HashMap::from([("2025-11-17/302132.SZ".into(), Ok(81.))]),
+            components: HashMap::from([("2025-11-13/510300.SH".into(), Ok(15.))]),
+        };
+        let mut s = Session::default();
+        s.opening = Some(Opening::from_runtime(&r));
+        s.runtime = r;
+        s.advance(53_999_999);
+        s.auto_close_with(|_| panic!("must not fetch future settlement data intraday"));
+        let intraday = s.pnl.clone();
+        s.advance(54_000_000);
+        s.auto_close_with(|_| data);
+        assert_eq!(s.close_settlement_status(), Some("已结算"));
+        assert!((s.pnl[&54_000_000].unwrap() + 21.81).abs() < 1e-6);
+        for (time, pnl) in intraday {
+            assert_eq!(s.pnl[&time], pnl);
+        }
+        let closed = s.view();
+        s.auto_close_with(|_| panic!("duplicate settlement fetch"));
+        assert_eq!(s.view(), closed);
+        s.advance(53_999_999);
+        assert_eq!(s.close_settlement_status(), None);
+        assert_eq!(s.pnl_value(), Some(0.));
+        s.advance(54_000_000);
+        s.auto_close_with(|_| panic!("replay must reuse captured settlement inputs"));
+        assert_eq!(s.view(), closed);
+    }
+    #[test]
+    fn automatic_close_missing_data_stays_pending_without_polling_future_data() {
+        let mut s = Session::default();
+        s.runtime.conversions.push(json!({"id":1,"date":"2025-11-13","code":"ETF.SH","direction":"申购","status":"已完成","units":1,"cash_component":0}));
+        s.advance(54_000_000);
+        s.auto_close_with(|_| PostClose::default());
+        assert_eq!(s.close_settlement_status(), Some("待结算"));
+        s.auto_close_with(|_| panic!("do not repeatedly retry missing data"));
+        assert_eq!(
+            s.runtime.conversions[0]["component_status"],
+            "待最终现金差额"
+        );
+    }
+    #[test]
+    fn advance_api_automatically_settles_at_close_without_manual_request() {
+        let body = json!({"session":"auto-close-api","date":"2025-11-13","time":54_000_000,"action":"advance"});
+        let first = handle("auto-close-api", body.clone()).unwrap();
+        assert_eq!(first["close_settlement_status"], "已结算");
+        assert_eq!(
+            first["pnl_series"].as_array().unwrap().last().unwrap()["pnl"],
+            0.
+        );
+        assert_eq!(handle("auto-close-api", body).unwrap(), first);
     }
 
     fn item(create: bool, units: u64) -> Settlement {
@@ -735,11 +797,11 @@ mod tests {
             |date: &str, time| json!({"session":"s","date":date,"time":time,"action":"advance"});
         let before = handle(base, request("2025-11-17", 53_999_999)).unwrap();
         assert_eq!(before["account"]["cash_balance"], 10_000_000.);
-        assert_eq!(before["account"]["frozen_cash"], 1213.35);
-        assert_eq!(before["account"]["available_cash"], 9_998_786.65);
+        assert_eq!(before["account"]["frozen_cash"], 0.);
+        assert_eq!(before["account"]["available_cash"], 10_000_000.);
         assert_eq!(
             before["account"]["cash_substitutions"][0]["status"],
-            "待结算"
+            "已结算"
         );
         let after = handle(base, request("2025-11-17", 54_000_000)).unwrap();
         assert_eq!(after["account"]["cash_balance"], 10_000_000.);

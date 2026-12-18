@@ -14,6 +14,8 @@ export default function PnlChart({ execution, date, clock, playing, speed, onPla
   const [hover, setHover] = useState<number | null>(null);
   const [scrub, setScrub] = useState<number | null>(null);
   useEffect(() => { const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height })); if (host.current) observer.observe(host.current); return () => observer.disconnect(); }, []);
+  const settlement = clock >= 54_000_000 ? execution.data?.close_settlement_status : null;
+  const title = settlement === '已结算' ? '收盘盈亏（结算后）' : settlement === '待结算' ? '收盘盈亏（待结算）' : '日内盈亏（估算）';
   const points = (execution.data?.pnl_series ?? []).filter(p => p.time <= clock);
   const values = points.flatMap(p => p.pnl == null ? [] : [p.pnl]);
   const magnitude = Math.max(100, ...values.map(Math.abs)) * 1.1;
@@ -25,7 +27,7 @@ export default function PnlChart({ execution, date, clock, playing, speed, onPla
   const active = hover == null ? points.at(-1) : points.reduce<typeof points[number] | undefined>((best,p) => !best || Math.abs(x(p.time)-hover)<Math.abs(x(best.time)-hover) ? p : best, undefined);
   const seek = (value: string) => { onSeek(tradingClock(Number(value) * 1000)); setScrub(null); };
   return <div className="intraday pnl-chart">
-    <div className="intraday-legend"><b title="账户总资产相对日初的变化，含持仓浮盈亏与退补估值；不含尚未入账的买卖佣金、印花税和 T+1 最终现金差额">日内盈亏（估算）</b><span className={(active?.pnl ?? 0) > 0 ? 'profit-gain' : (active?.pnl ?? 0) < 0 ? 'profit-loss' : ''}>{show(active?.pnl, 2)} 元</span><div className="intraday-date"><ReplayDatePicker date={date} onDate={onDate}/>{buffering && <span className="pending">缓冲中</span>}<time>{clockText(hover != null && active ? active.time : clock)}</time></div></div>
+    <div className="intraday-legend"><b title="账户总资产相对日初的变化，含持仓浮盈亏与退补估值；收盘计入已完成的现金替代退补及最终现金差额结算；不含尚未入账的买卖佣金、印花税">{title}</b><span className={(active?.pnl ?? 0) > 0 ? 'profit-gain' : (active?.pnl ?? 0) < 0 ? 'profit-loss' : ''}>{show(active?.pnl, 2)} 元</span><div className="intraday-date"><ReplayDatePicker date={date} onDate={onDate}/>{buffering && <span className="pending">缓冲中</span>}<time>{clockText(hover != null && active ? active.time : clock)}</time></div></div>
     <div className="intraday-plot" ref={host}><svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="日内预估盈亏曲线" onPointerMove={e => setHover(e.clientX - e.currentTarget.getBoundingClientRect().left)} onPointerLeave={() => setHover(null)}>
       <defs><clipPath id="pnl-positive"><rect x={left} y={top} width={right-left} height={y(0)-top}/></clipPath><clipPath id="pnl-negative"><rect x={left} y={y(0)} width={right-left} height={bottom-y(0)}/></clipPath></defs>
       {[-1,-0.5,0,0.5,1].map(n => <g key={n}><line className={n===0 ? 'chart-baseline' : 'chart-grid'} x1={left} x2={right} y1={y(n*magnitude)} y2={y(n*magnitude)}/><text className={n>0?'chart-up':n<0?'chart-down':'chart-neutral'} x={left-8} y={y(n*magnitude)+4} textAnchor="end">{show(n*magnitude, 2)}</text></g>)}

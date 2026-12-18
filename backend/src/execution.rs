@@ -530,11 +530,69 @@ struct Session {
     plans: HashMap<String, Plan>,
 }
 impl Session {
+    fn close_settlement_status(&self) -> Option<&'static str> {
+        if !self.commands[..self.cursor]
+            .iter()
+            .any(|c| matches!(c.action, Action::PostClose(_)))
+        {
+            return None;
+        }
+        Some(
+            if self.runtime.settlements.iter().any(|s| !s.is_settled())
+                || self
+                    .runtime
+                    .conversions
+                    .iter()
+                    .any(|c| c["status"] == "已完成" && c["component_status"] != "已结算")
+            {
+                "待结算"
+            } else {
+                "已结算"
+            },
+        )
+    }
+    fn auto_close(&mut self, base: &str) {
+        self.auto_close_with(|runtime| settlement::PostClose::load(base, runtime));
+    }
+    fn auto_close_with(&mut self, load: impl FnOnce(&Runtime) -> settlement::PostClose) {
+        if self.clock < 54_000_000 || self.close_settlement_status().is_some() {
+            return;
+        }
+        if self.runtime.automation.is_some() {
+            self.append(Action::Automation(None));
+        }
+        let cycles: Vec<_> = self
+            .runtime
+            .cycles
+            .iter()
+            .filter(|c| c.active())
+            .map(|c| c.spec.id)
+            .collect();
+        for id in cycles {
+            self.append(Action::StopCycle(id));
+        }
+        let orders: Vec<_> = self
+            .runtime
+            .orders
+            .iter()
+            .filter(|o| o.active())
+            .map(|o| o.spec.id)
+            .collect();
+        for id in orders {
+            self.append(Action::Cancel(id));
+        }
+        let data = load(&self.runtime);
+        self.append(Action::PostClose(data));
+        self.revision += 1;
+        // Replace only the closing point; all intraday values remain as observed then.
+        self.pnl.insert(54_000_000, self.pnl_value());
+    }
     fn view(&self) -> Value {
         let mut result = self.runtime.view(self.clock);
         result["account"]["configurable"] =
             json!(self.commands.is_empty() && self.opening.is_none());
         result["pnl_series"] = self.pnl_view();
+        result["close_settlement_status"] = json!(self.close_settlement_status());
         result
     }
     fn order_signature(&self) -> String {
@@ -584,6 +642,7 @@ impl Session {
         result["account"]["configurable"] =
             json!(self.commands.is_empty() && self.opening.is_none());
         result["pnl_series"] = self.pnl_view();
+        result["close_settlement_status"] = json!(self.close_settlement_status());
         result["history_mode"] = json!(if append { "append" } else { "replace" });
         result["history_revision"] = json!(self.revision);
         result["orders_signature"] = json!(order_signature);
@@ -1227,6 +1286,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         }
         s.requests.insert(request.into());
     }
+    s.auto_close(base);
     if s.clock % 60_000 == 0 {
         let value = s.pnl_value();
         let clock = s.clock;
