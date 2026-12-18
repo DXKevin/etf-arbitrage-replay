@@ -33,6 +33,14 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
   const starting = useRef(false);
   const [submittingCycle, setSubmittingCycle] = useState(false);
   const steps = direction === '申购' ? ['买入股票篮子', '申购 ETF', '卖出 ETF'] : ['买入 ETF', '赎回 ETF', '卖出股票篮子'];
+  const cycleSteps = cycle?.direction === '赎回' ? ['买入 ETF', '赎回 ETF', '卖出股票篮子'] : ['买入股票篮子', '申购 ETF', '卖出 ETF'];
+  const currentStage = cycle ? `${String(cycle.phase).padStart(2, '0')} ${cycleSteps[cycle.phase - 1] ?? '执行'}` : '';
+  const stepState = (index: number) => {
+    if (submittingCycle || !cycle || cycle.code !== code || cycle.direction !== direction) return '';
+    if (cycle.status === '已完成' || index + 1 < cycle.phase) return 'step-complete';
+    if (index + 1 === cycle.phase) return cycleActive ? 'step-active' : 'step-stopped';
+    return '';
+  };
   return <>
     {feesOpen && <FeeSettings config={fees} valuation={valuation?.fee_config === fees ? valuation : undefined} direction={direction} onClose={() => setFeesOpen(false)} onSave={value => { localStorage.setItem(FEE_STORAGE, value); setFees(value); }}/>}
     {detailsOpen && <EtfDetailsDialog code={code} date={date} onClose={() => setDetailsOpen(false)}/>}
@@ -70,8 +78,8 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
       <ExecutionQuotes key={`${code}:${direction}`} code={code} direction={direction} disabled={executionLocked} onChange={setQuotes}/>
       <div className="steps execution-step-row">{steps.map((step, i) => {
         const asset = (direction === '申购' ? i === 0 : i === 2) ? 'stock' : 'etf';
-        return <button key={step} disabled={executionLocked || estimatePending || referencePending || !quotes || !pcf} title={i === 1 ? '按当日 PCF 即时模拟转换持仓' : '按当前报价配置提交委托'}
-          onClick={() => { playback.onPause(); if (i === 1) void execution.convert(code, units, direction, fees); else if (quotes) void execution.submit(code, units, direction, asset, quotes[asset]); }}><span>0{i + 1}</span>{step}</button>;
+        return <button key={step} className={stepState(i)} aria-current={stepState(i) === 'step-active' ? 'step' : undefined} disabled={executionLocked || estimatePending || referencePending || !quotes || !pcf} title={i === 1 ? '按当日 PCF 即时模拟转换持仓' : '按当前报价配置提交委托'}
+          onClick={() => { playback.onPause(); if (i === 1) void execution.convert(code, units, direction, fees); else if (quotes) void execution.submit(code, units, direction, asset, quotes[asset]); }}><span>{stepState(i) === 'step-complete' ? '✓' : `0${i + 1}`}</span>{step}</button>;
       })}
         <button className="primary" disabled={executionLocked || estimatePending || referencePending || !quotes || !pcf} onClick={async () => {
           if (!quotes || starting.current || executionLocked) return;
@@ -83,9 +91,13 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
           } finally { starting.current = false; setSubmittingCycle(false); }
         }}>{submittingCycle ? '正在提交…' : '一键执行'}</button>
       </div>
-      {cycle && <div className="execution-actions">
-        {cycleActive && <button disabled={execution.busy} onClick={() => { playback.onPause(); void execution.stopCycle(cycle.id); }}>停止整轮</button>}
-        {cycle && <span role="status">{cycle.code} · {cycle.direction} · {cycle.status} · {cycle.message}</span>}
+      {(submittingCycle || cycle) && <div className="execution-actions cycle-progress">
+        <span role="status" aria-live="polite">{submittingCycle ? <strong>提交准备 · 正在准备行情与委托</strong> : cycle && <>
+          {cycle.code !== code && <span>{cycle.code} · </span>}
+          <strong>{cycle.status === '已完成' ? '整轮已完成' : `${currentStage} · ${cycle.status === '执行中' ? (playback.playing ? '执行中' : '已暂停') : cycle.status}`}</strong>
+          <span className="cycle-progress-message">{cycle.message}</span>
+        </>}</span>
+        {!submittingCycle && cycleActive && <button disabled={execution.busy} onClick={() => { playback.onPause(); void execution.stopCycle(cycle.id); }}>停止整轮</button>}
       </div>}
       {execution.error && <div className="reference-error" role="alert">{execution.error}</div>}
       {execution.data?.conversions?.[0]?.code === code && (!cycle || execution.data.conversions[0].time > cycle.started) && <div className="execution-conversion-status" role="status">{execution.data.conversions[0].direction} {execution.data.conversions[0].status}{execution.data.conversions[0].reason && ` · ${execution.data.conversions[0].reason}`}</div>}

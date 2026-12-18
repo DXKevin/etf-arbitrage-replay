@@ -97,3 +97,9 @@ footer { padding-top: 6px; }
 
 .real-trade .execution-step-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .real-trade .execution-step-row button { overflow: hidden; padding: 7px 2px; }
+
+.real-trade .execution-step-row button.step-active { opacity: 1; color: #075e9a; background: #e8f3fc; border-color: #2785bd; box-shadow: inset 0 -2px #2785bd; }
+.real-trade .execution-step-row button.step-complete { opacity: 1; color: #087a54; background: #edf7f2; border-color: #b7daca; }
+.real-trade .execution-step-row button.step-stopped { opacity: 1; color: #a33b24; background: #fff0eb; border-color: #dc9b87; }
+.real-trade .cycle-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; }
+.cycle-progress-message { margin-left: 8px; color: #526259; }
