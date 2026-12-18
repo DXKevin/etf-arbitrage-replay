@@ -79,7 +79,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
           <div><dt>当前篮子</dt><dd className="basket-limit-counts">{(['up', 'down', 'unknown'] as const).map((kind, i) => <button key={kind} className={i === 0 ? 'profit-gain' : i === 1 ? 'profit-loss' : ''} onClick={() => setLimitKind(kind)}>{['涨停', '跌停', '未知'][i]} {show(valuation?.['basket_limit_' + kind])} 只</button>)}</dd></div>
           <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>
       </div>
-      <div className="execution-heading"><h3>人工执行</h3><span>{valuationSeeking || referencePending ? '正在定位回放…' : execution.busy ? '处理中' : '快照撮合'}</span></div>
+      <div className="execution-heading"><h3>人工执行</h3><span>{!pcf ? '暂无当日 PCF' : valuationSeeking || referencePending ? '正在定位回放…' : execution.busy ? '处理中' : '快照撮合'}</span></div>
       <ExecutionQuotes key={`${code}:${direction}`} code={code} direction={direction} disabled={executionLocked} onChange={setQuotes}/>
       <div className="steps execution-step-row">{steps.map((step, i) => {
         const asset = (direction === '申购' ? i === 0 : i === 2) ? 'stock' : 'etf';

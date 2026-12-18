@@ -116,3 +116,17 @@ footer { padding-top: 6px; }
 .automation-config label {display:flex;align-items:center;gap:5px;}
 .automation-config input {width:80px;}
 .automation-config select,.automation-config input {padding:4px;border:1px solid #cbd8d3;background:white;}
+
+.replay-date-button {display:inline-flex;align-items:center;gap:10px;background:white;border:1px solid #cbd8d3;padding:4px 7px;font-size:12px;color:inherit;}
+.replay-calendar {position:fixed;z-index:1000;width:280px;box-sizing:border-box;padding:10px;background:white;border:1px solid #b9c9bf;box-shadow:0 5px 20px #10241c30;color:#17211d;font-size:12px;}
+.calendar-heading {display:flex;gap:6px;align-items:center;margin-bottom:8px;}
+.calendar-heading input {width:80px;min-width:0;}
+.calendar-heading select {flex:1;}
+.calendar-heading button,.calendar-heading input,.calendar-heading select {height:28px;border:1px solid #dce2de;background:white;color:inherit;}
+.calendar-days {display:grid;grid-template-columns:repeat(7,1fr);gap:2px;}
+.calendar-days span,.calendar-days button {height:28px;display:flex;align-items:center;justify-content:center;}
+.calendar-days button {border:0;background:white;color:inherit;cursor:pointer;}
+.calendar-days button:hover {background:#e2f0e9;}
+.calendar-days button[aria-pressed=true] {background:#087a54;color:white;}
+.calendar-cancel {display:block;margin:6px 0 0 auto;border:0;background:white;color:#526b62;cursor:pointer;}
+.no-date-data {padding:7px 10px;background:#f3f5f2;color:#526b62;border-bottom:1px solid #dce2de;font-size:12px;}

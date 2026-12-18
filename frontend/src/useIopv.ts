@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Row } from './real-data';
+import { isMissingData, type Row } from './real-data';
 
 type Response = { date: string; time: number; rows: (Omit<Row, 'missing'> & { missing: {code: string; reason: string}[] })[]; errors: string[] };
 const EMPTY: Row[] = [];
@@ -41,11 +41,11 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
           const data = body as Response;
           if (requestedUnits === latestUnits.current && requestedFees === latestFees.current && time <= latestClock.current) setResult({date: data.date, time: data.time, rows: data.rows.map(({missing, ...row}) => ({...row, iopv_status: missing.length ? missing.map(m => `${m.code}: ${m.reason}`).join('；') + `（共 ${row.missing_count ?? missing.length} 项）` : row.status}))});
           // Missing market files are represented by null valuations and cell tooltips.
-          setError(data.errors.filter(message => !isMissingMarketData(message)).join('；'));
+          setError(data.errors.filter(message => !isMissingData(message)).join('；'));
           refreshFailedCache = data.errors.some(message => /无法访问 QuantStone API|error sending request|timed out|connection refused/i.test(message));
           retryAt = refreshFailedCache ? Date.now() + 10_000 : 0;
           lastKey = key; setLoading(false);
-        } catch (e) { if (!controller.signal.aborted) { setError(String(e)); setLoading(false); refreshFailedCache = /无法访问 QuantStone API|error sending request|timed out|connection refused|Failed to fetch/i.test(String(e)); retryAt = Date.now() + 10_000; } }
+        } catch (e) { if (!controller.signal.aborted) { setError(isMissingData(e) ? '' : String(e)); if (isMissingData(e)) lastKey = key; setLoading(false); refreshFailedCache = /无法访问 QuantStone API|error sending request|timed out|connection refused|Failed to fetch/i.test(String(e)); retryAt = Date.now() + 10_000; } }
       }
       if (!controller.signal.aborted) timer = setTimeout(update, 250);
     }
@@ -53,8 +53,4 @@ export function useIopv(date: string, clock: number, reload: number, code?: stri
     return () => { controller.abort(); clearTimeout(timer); };
   }, [date, reload, code]);
   return { valuations: result?.date === date ? result.rows : EMPTY, error, loading, seeking: result?.date === date && result.time > clock };
-}
-
-function isMissingMarketData(message: string): boolean {
-  return /^zhongtai\.cn\.(stock|etf)\.l2_depth\./.test(message) && /尚无已发布数据|文件缺失|文件不存在|No such file or directory/.test(message);
 }

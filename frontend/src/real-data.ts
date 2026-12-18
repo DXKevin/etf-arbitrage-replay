@@ -25,3 +25,7 @@ export function snapshotTime(row: Row): string {
   }
   return String(row.send_time ?? row.generated_time ?? '').replace('T', ' ');
 }
+
+export function isMissingData(error: unknown): boolean {
+  return /尚无已发布数据|文件缺失|文件不存在|No such file or directory|缺少当日 PCF|缺少当日申赎/.test(String(error));
+}

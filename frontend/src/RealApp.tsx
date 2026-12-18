@@ -9,13 +9,13 @@ import PanelDivider from './PanelDivider';
 import { clockText } from './replay-clock';
 import { useReplayBuffer } from './useReplayBuffer';
 import RealTradePanel from './RealTradePanel';
-import { dataset, read, show, type Row } from './real-data';
+import { dataset, read, show, isMissingData, type Row } from './real-data';
 
 export default function RealApp() {
   const [date, setDate] = useState(() => new URLSearchParams(window.location.search).get('date') || '2025-11-13');
   const [basic, setBasic] = useState<Row[]>([]), [pcfs, setPcfs] = useState<Row[]>([]);
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('etf') || '510300.SH'), [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(false), [errors, setErrors] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true), [errors, setErrors] = useState<string[]>([]);
   const [current, setCurrent] = useState<Row | null>(null), [depthStatus, setDepthStatus] = useState('尚未加载');
   const [clock, setClock] = useState(34200000), [playing, setPlaying] = useState(false), [speed, setSpeed] = useState(1);
   const reload = 0;
@@ -50,7 +50,7 @@ export default function RealApp() {
       if (controller.signal.aborted) return;
       if (results[0].status === 'fulfilled') setBasic(results[0].value);
       setPcfs(results.slice(1).flatMap(r => r.status === 'fulfilled' ? r.value : []));
-      setErrors(results.flatMap((r, i) => r.status === 'rejected' ? [['基础信息', '沪市 PCF', '深市 PCF'][i] + '：' + String(r.reason)] : []));
+      setErrors(results.flatMap((r, i) => r.status === 'rejected' && !isMissingData(r.reason) ? [['基础信息', '沪市 PCF', '深市 PCF'][i] + '：' + String(r.reason)] : []));
       setLoading(false);
     });
     return () => controller.abort();
@@ -66,7 +66,7 @@ export default function RealApp() {
           const body = await response.json();
           if (!response.ok) throw Error(body.error || response.statusText);
           if (!controller.signal.aborted) { setCurrent(body.row); setDepthStatus(body.row ? '' : '当前时刻尚无快照'); previous = time; }
-        } catch (error) { if (!controller.signal.aborted) setDepthStatus(String(error)); }
+        } catch (error) { if (!controller.signal.aborted) { setDepthStatus(isMissingData(error) ? '暂无当日盘口数据' : String(error)); if (isMissingData(error)) previous = time; } }
       }
       if (!controller.signal.aborted) timer = setTimeout(update, 250);
     }
@@ -117,8 +117,9 @@ export default function RealApp() {
     <main>
       <header className="workspace-topbar"><strong>ETF 套利回放</strong></header>
       {errors.map(e => <div role="alert" className="data-error" key={e}>{e}</div>)}
-      {buffer?.error && <div role="alert" className="data-error">行情缓冲：{buffer.error}</div>}
+      {buffer?.error && !isMissingData(buffer.error) && <div role="alert" className="data-error">行情缓冲：{buffer.error}</div>}
       {iopvError && <div role="alert" className="data-error">IOPV：{iopvError}</div>}
+      {!loading && !pcfs.length && !errors.length && <div className="no-date-data" role="status">{date} 暂无 PCF 数据，请选择其他回放日期。</div>}
       <div className="console-grid">
         <section className="panel market-panel"><div className="market-toolbar">
           {(seeking || loading || marketLoading || depthStatus === "加载中") && <small className="pending" role="status">{seeking ? "正在定位回放…" : marketLoading ? `加载行情 · ${iopvProgress}` : depthStatus === "加载中" ? '加载盘口' : "加载 PCF"}</small>}
