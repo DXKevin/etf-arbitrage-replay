@@ -13,7 +13,11 @@ impl Runtime {
         for (code, qty) in self.positions.iter().filter(|(_, q)| **q > 0) {
             total += amount(*self.last_prices.get(code)? as u128 * *qty as u128);
         }
-        Some(total + self.settlements.iter().map(|s| s.pending()).sum::<f64>())
+        Some(
+            total
+                + self.settlements.iter().map(|s| s.pending()).sum::<f64>()
+                + self.pending_components(),
+        )
     }
 
     pub(super) fn frozen_cash(&self) -> u128 {
@@ -40,10 +44,11 @@ impl Runtime {
             }
         }
         let pending_cash: f64 = self.settlements.iter().map(|s| s.pending()).sum();
-        let equity = (missing == 0).then(|| amount(cash + market_value) + pending_cash);
+        let equity = (missing == 0)
+            .then(|| amount(cash + market_value) + pending_cash + self.pending_components());
         let pending: Vec<_> = self.conversions.iter().rev().filter(|c| c["status"] == "已完成")
             .map(|c| json!({"id":c["id"],"date":c["date"],"time":c["time"],"code":c["code"],"direction":c["direction"],"units":c["units"],
-                "estimated_cash_component":c["cash_component"],"final_cash_component":null,"cash_adjustment":null,"status":"待最终现金差额"})).collect();
+                "estimated_cash_component":c["cash_component"],"final_cash_component":c["final_cash_component"],"cash_adjustment":c["cash_adjustment"],"status":c["component_status"].as_str().unwrap_or("待最终现金差额"),"reason":c["component_reason"]})).collect();
         json!({"initial_capital":amount(self.capital.0),"cash_balance":amount(cash),"frozen_cash":amount(self.frozen_cash()),
             "available_cash":amount(self.available_cash()),"market_value":(missing==0).then(||amount(market_value)),
             "equity":equity,"pnl":equity.map(|v|v-amount(self.capital.0)),"missing_prices":missing,"pending_settlements":pending,"cash_substitutions":self.settlements,"pending_substitution_value":pending_cash})

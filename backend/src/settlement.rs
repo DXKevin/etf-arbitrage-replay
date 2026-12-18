@@ -1,4 +1,4 @@
-//! PCF refundable substitution. Daily closing prices are consulted only after T+2 close.
+//! Refundable substitution. Explicit post-close settlement can consult future settlement data.
 use super::*;
 use serde::Serialize;
 
@@ -73,8 +73,8 @@ impl Settlement {
                 .ok_or("替代数量溢出")?,
             base,
             margin,
-            prepaid: base + if create { margin } else { -margin },
-            frozen_margin: false,
+            prepaid: base,
+            frozen_margin: true,
             fee_rate,
             close: None,
             final_amount: None,
@@ -101,11 +101,7 @@ impl Settlement {
         let mut cash_row = row.clone();
         cash_row["qty"] = json!(quantity);
         cash_row["sca"] = json!(latest * quantity as f64);
-        let mut item = Self::prepare(&cash_row, plan, id, etf, date, true, 1, fees)?;
-        // Optional substitution pays the base; the guarantee remains cash but is unavailable.
-        item.frozen_margin = true;
-        item.prepaid = item.base;
-        Ok(item)
+        Self::prepare(&cash_row, plan, id, etf, date, true, 1, fees)
     }
     pub(super) fn frozen(&self) -> u128 {
         if self.frozen_margin && self.status != "已结算" {
@@ -147,6 +143,9 @@ impl Settlement {
     }
 }
 pub(super) fn due_date(base: &str, date: &str) -> Result<String, String> {
+    trading_day_after(base, date, 2)
+}
+fn trading_day_after(base: &str, date: &str, offset: usize) -> Result<String, String> {
     static CALENDARS: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
     let mut cache = CALENDARS.get_or_init(Default::default).lock().unwrap();
     if !cache.contains_key(base) {
@@ -172,9 +171,9 @@ pub(super) fn due_date(base: &str, date: &str) -> Result<String, String> {
     cache[base]
         .iter()
         .filter(|d| d.as_str() > date)
-        .nth(1)
+        .nth(offset - 1)
         .cloned()
-        .ok_or("交易日历缺少 T+2 日期".into())
+        .ok_or_else(|| format!("交易日历缺少 T+{offset} 日期"))
 }
 fn closing_price(base: &str, date: &str, code: &str) -> Result<f64, String> {
     static CLOSES: OnceLock<Mutex<HashMap<String, HashMap<String, f64>>>> = OnceLock::new();
@@ -252,6 +251,140 @@ impl Runtime {
     }
 }
 
+// Captured settlement inputs are commands: rewinding before the close cannot see them.
+#[derive(Clone, Default)]
+pub(super) struct PostClose {
+    closes: HashMap<String, Result<f64, String>>,
+    components: HashMap<String, Result<f64, String>>,
+}
+fn component_key(c: &Value) -> String {
+    format!(
+        "{}/{}",
+        c["date"].as_str().unwrap_or(""),
+        c["code"].as_str().unwrap_or("")
+    )
+}
+fn final_component(base: &str, origin: &str, code: &str) -> Result<f64, String> {
+    let next = trading_day_after(base, origin, 1)?;
+    let client = QuantStoneClient::new(base).map_err(|e| e.to_string())?;
+    let market = if code.ends_with(".SH") { "sh" } else { "sz" };
+    let mut value = None;
+    visit_options(
+        &client,
+        &format!("tushare.cn.etf.etf_bs_{market}_detail"),
+        &ReadOptions::new()
+            .start(&next)
+            .end(&next)
+            .filter("ts_code", code),
+        &["ann_date", "trade_date", "pre_cash_component"],
+        |r| {
+            // The next PCF publishes the final component for the ORIGINAL trading day.
+            if r["ann_date"] == next && r["trade_date"] == origin {
+                value = number(&r, "pre_cash_component").filter(|v| v.is_finite());
+            }
+        },
+    )?;
+    value.ok_or_else(|| format!("{code} 缺少 {next} PCF 中对应 {origin} 的最终现金差额"))
+}
+impl PostClose {
+    pub(super) fn load(base: &str, runtime: &Runtime) -> Self {
+        let mut data = Self::default();
+        for s in &runtime.settlements {
+            if s.status != "已结算" && s.close.is_none() {
+                data.closes
+                    .entry(format!("{}/{}", s.due_date, s.code))
+                    .or_insert_with(|| closing_price(base, &s.due_date, &s.code));
+            }
+        }
+        for c in &runtime.conversions {
+            if c["status"] == "已完成"
+                && c["component_status"] != "已结算"
+                && c["final_cash_component"].is_null()
+            {
+                data.components.entry(component_key(c)).or_insert_with(|| {
+                    final_component(
+                        base,
+                        c["date"].as_str().unwrap_or(""),
+                        c["code"].as_str().unwrap_or(""),
+                    )
+                });
+            }
+        }
+        data
+    }
+}
+impl Runtime {
+    pub(super) fn pending_components(&self) -> f64 {
+        self.conversions
+            .iter()
+            .filter(|c| c["status"] == "已完成" && c["component_status"] != "已结算")
+            .filter_map(|c| number(c, "cash_adjustment"))
+            .sum()
+    }
+    pub(super) fn post_close(&mut self, data: &PostClose, time: u32) {
+        // Only this explicit command bypasses maturity. Regular replay still waits for T+2.
+        self.settle_with("9999-12-31", time, |date, code| {
+            data.closes
+                .get(&format!("{date}/{code}"))
+                .cloned()
+                .unwrap_or_else(|| Err("缺少 T+2 收盘价".into()))
+        });
+        for i in 0..self.conversions.len() {
+            let c = &mut self.conversions[i];
+            if c["status"] != "已完成" || c["component_status"] == "已结算" {
+                continue;
+            }
+            if c["final_cash_component"].is_null() {
+                match data.components.get(&component_key(c)) {
+                    Some(Ok(value)) => {
+                        let total = value * number(c, "units").unwrap_or(0.);
+                        let adjustment = (total - number(c, "cash_component").unwrap_or(0.))
+                            * if c["direction"] == "申购" { -1. } else { 1. };
+                        c["final_cash_component"] = json!(total);
+                        c["cash_adjustment"] = json!(adjustment);
+                    }
+                    _ => {
+                        c["component_status"] = json!("待最终现金差额");
+                        c["component_reason"] = json!(
+                            data.components
+                                .get(&component_key(c))
+                                .and_then(|r| r.as_ref().err())
+                                .map(String::as_str)
+                                .unwrap_or("缺少对应日最终现金差额")
+                        );
+                        continue;
+                    }
+                }
+            }
+            let adjustment = number(c, "cash_adjustment").unwrap();
+            let money = (adjustment.abs() * SCALE).round() as u128;
+            if adjustment < 0. && money > self.available_cash() {
+                self.conversions[i]["component_status"] = json!("待补款");
+                continue;
+            }
+            if adjustment < 0. {
+                self.spent += money;
+            } else {
+                self.received += money;
+            }
+            self.conversions[i]["component_status"] = json!("已结算");
+            self.conversions[i]["component_reason"] = Value::Null;
+            self.logs.push(json!({"time":time,"message":format!("{} 最终现金差额结算：{adjustment:.2} 元", self.conversions[i]["code"].as_str().unwrap_or(""))}));
+        }
+        let pending = self
+            .settlements
+            .iter()
+            .filter(|s| s.status != "已结算")
+            .count()
+            + self
+                .conversions
+                .iter()
+                .filter(|c| c["status"] == "已完成" && c["component_status"] != "已结算")
+                .count();
+        self.logs.push(json!({"time":time,"message":format!("盘后提前结算完成（采用后续交易日结算数据），尚有 {pending} 项待结算")}));
+    }
+}
+
 // Carry only financial state across days, not prior-day orders or market books.
 #[derive(Clone, PartialEq)]
 pub(super) struct Opening {
@@ -269,7 +402,16 @@ impl Opening {
         for (code, qty) in self.positions.iter().filter(|(_, q)| **q > 0) {
             value += amount(*self.last_prices.get(code)? as u128 * *qty as u128);
         }
-        Some(value + self.settlements.iter().map(|s| s.pending()).sum::<f64>())
+        Some(
+            value
+                + self.settlements.iter().map(|s| s.pending()).sum::<f64>()
+                + self
+                    .conversions
+                    .iter()
+                    .filter(|c| c["component_status"] != "已结算")
+                    .filter_map(|c| number(c, "cash_adjustment"))
+                    .sum::<f64>(),
+        )
     }
 
     fn from_runtime(r: &Runtime) -> Self {
@@ -385,6 +527,80 @@ mod tests {
         r.settle_with("2025-11-18", 34_200_000, |_, _| panic!("duplicate"));
         assert_eq!(amount(r.available_cash()), 37.);
     }
+    #[test]
+    fn post_close_is_replayable_and_settles_both_component_directions_once() {
+        let mut r = Runtime::default();
+        let item = item(true, 1);
+        r.spent = (item.prepaid * SCALE).round() as u128;
+        r.settlements.push(item);
+        r.conversions = vec![
+            json!({"id":1,"date":"2025-11-13","code":"510300.SH","direction":"申购","status":"已完成","units":2,"cash_component":20}),
+            json!({"id":2,"date":"2025-11-13","code":"510300.SH","direction":"赎回","status":"已完成","units":3,"cash_component":30}),
+        ];
+        let data = PostClose {
+            closes: HashMap::from([("2025-11-17/302132.SZ".into(), Ok(81.))]),
+            components: HashMap::from([("2025-11-13/510300.SH".into(), Ok(15.))]),
+        };
+        let before = r.account_view();
+        let mut s = Session::default();
+        s.opening = Some(Opening::from_runtime(&r));
+        s.runtime = r;
+        s.advance(54_000_000);
+        s.append(Action::PostClose(data.clone()));
+        assert_eq!(s.runtime.conversions[0]["cash_adjustment"], -10.);
+        assert_eq!(s.runtime.conversions[1]["cash_adjustment"], 15.);
+        assert_eq!(s.runtime.conversions[0]["final_cash_component"], 30.);
+        assert_eq!(s.runtime.frozen_cash(), 0);
+        let settled = s.runtime.account_view();
+        assert_eq!(settled["cash_balance"], 9_991_904.19);
+        s.advance(53_999_999);
+        assert_eq!(s.runtime.account_view(), before);
+        s.advance(54_000_000);
+        assert_eq!(s.runtime.account_view(), settled);
+        s.runtime.post_close(&data, 54_000_000);
+        assert_eq!(s.runtime.account_view(), settled);
+        let mut next = Opening::from_runtime(&s.runtime).runtime();
+        next.settle_with("2025-11-17", 54_000_000, |_, _| {
+            panic!("already settled early")
+        });
+        next.post_close(&PostClose::default(), 54_000_000);
+        assert_eq!(next.account_view(), settled);
+    }
+    #[test]
+    fn post_close_missing_data_and_insufficient_cash_remain_retryable() {
+        let mut r = Runtime::default();
+        r.capital = account::Capital(0);
+        r.conversions.push(json!({"id":1,"date":"2025-11-13","code":"ETF.SH","direction":"申购","status":"已完成","units":1,"cash_component":0}));
+        r.post_close(&PostClose::default(), 54_000_000);
+        assert_eq!(r.conversions[0]["component_status"], "待最终现金差额");
+        assert!(r.conversions[0]["cash_adjustment"].is_null());
+        let data = PostClose {
+            components: HashMap::from([("2025-11-13/ETF.SH".into(), Ok(5.))]),
+            ..Default::default()
+        };
+        r.post_close(&data, 54_000_000);
+        assert_eq!(r.conversions[0]["component_status"], "待补款");
+        assert_eq!(r.spent, 0);
+        assert_eq!(r.account_view()["equity"], -5.);
+        r.received = 5_000_000;
+        r.post_close(&PostClose::default(), 54_000_000);
+        assert_eq!(r.conversions[0]["component_status"], "已结算");
+        assert_eq!(r.account_view()["cash_balance"], 0.);
+        assert_eq!(r.account_view()["equity"], 0.);
+    }
+    #[test]
+    fn post_close_api_rejects_intraday_and_deduplicates_requests() {
+        let mut body = json!({"session":"close-test","date":"2025-11-13","time":53_999_999,"action":"settle_close","request_id":"one"});
+        assert!(
+            handle("close-test", body.clone())
+                .unwrap_err()
+                .contains("收盘")
+        );
+        body["time"] = json!(54_000_000);
+        let first = handle("close-test", body.clone()).unwrap();
+        assert_eq!(handle("close-test", body).unwrap(), first);
+    }
+
     fn item(create: bool, units: u64) -> Settlement {
         Settlement::prepare(
             &json!({"con_code":"302132.SZ","qty":100,"sca":8089,"cpr":10,"rdr":5}),
@@ -407,15 +623,15 @@ mod tests {
         assert_eq!(s.base, 16178.);
         assert_eq!(s.quantity, 200);
         assert!((s.margin - 1617.8).abs() < 1e-8);
-        assert!((s.prepaid - 17795.8).abs() < 1e-8);
+        assert!((s.prepaid - 16178.).abs() < 1e-8);
         s.price(81.);
         assert!((s.final_amount.unwrap() - 16201.62).abs() < 1e-8);
-        assert!((s.adjustment.unwrap() - 1594.18).abs() < 1e-8);
+        assert!((s.adjustment.unwrap() + 23.62).abs() < 1e-8);
         let mut r = item(false, 2);
         r.price(81.);
-        assert!((r.prepaid - 15369.1).abs() < 1e-8);
+        assert!((r.prepaid - 16178.).abs() < 1e-8);
         assert!((r.final_amount.unwrap() - 16188.66).abs() < 1e-8);
-        assert!((r.adjustment.unwrap() - 819.56).abs() < 1e-8);
+        assert!((r.adjustment.unwrap() - 10.66).abs() < 1e-8);
     }
     #[test]
     fn closes_are_not_requested_until_t2_close_and_settlement_is_idempotent() {
@@ -431,10 +647,10 @@ mod tests {
             assert_eq!(c, "302132.SZ");
             Ok(81.)
         });
-        assert_eq!(amount(r.received), 797.09);
+        assert_eq!(amount(r.spent), 11.81);
         assert_eq!(r.settlements[0].pending(), 0.);
         r.settle_with("2025-11-18", 34_200_000, |_, _| panic!("already settled"));
-        assert_eq!(amount(r.received), 797.09);
+        assert_eq!(amount(r.spent), 11.81);
     }
     #[test]
     fn missing_close_and_insufficient_cash_leave_outstanding_liability() {
@@ -451,7 +667,7 @@ mod tests {
         r.received = 2000_000_000;
         r.settle_with("2025-11-18", 34_200_000, |_, _| panic!("priced already"));
         assert_eq!(r.settlements[0].status, "已结算");
-        assert_eq!(amount(r.spent), 1103.1);
+        assert_eq!(amount(r.spent), 1912.);
     }
     #[test]
     fn pending_margin_is_an_asset_and_opening_rebuild_does_not_duplicate_postings() {
@@ -518,7 +734,9 @@ mod tests {
         let request =
             |date: &str, time| json!({"session":"s","date":date,"time":time,"action":"advance"});
         let before = handle(base, request("2025-11-17", 53_999_999)).unwrap();
-        assert_eq!(before["account"]["cash_balance"], 9_998_786.65);
+        assert_eq!(before["account"]["cash_balance"], 10_000_000.);
+        assert_eq!(before["account"]["frozen_cash"], 1213.35);
+        assert_eq!(before["account"]["available_cash"], 9_998_786.65);
         assert_eq!(
             before["account"]["cash_substitutions"][0]["status"],
             "待结算"

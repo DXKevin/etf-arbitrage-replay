@@ -261,6 +261,7 @@ struct Fill {
 }
 #[derive(Clone)]
 enum Action {
+    PostClose(settlement::PostClose),
     Automation(Option<cycles::Automation>),
     Submit(Vec<Spec>),
     Cancel(u64),
@@ -408,6 +409,7 @@ impl Runtime {
     }
     fn apply(&mut self, command: &Command) {
         match &command.action {
+            Action::PostClose(data) => self.post_close(data, command.time),
             Action::Automation(value) => {
                 self.automation = value.clone();
                 if let Some(auto) = self.automation.as_mut() {
@@ -971,6 +973,20 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
             return Err("请先关闭自动化，再进行手动操作或修改配置".into());
         }
         match action {
+            "settle_close" => {
+                if time < 54_000_000 {
+                    return Err("请先将回放推进至收盘，再执行盘后结算".into());
+                }
+                if s.runtime.orders.iter().any(|o| o.active())
+                    || s.runtime.cycles.iter().any(|c| c.active())
+                {
+                    return Err("请先完成或停止未完成委托，再执行盘后结算".into());
+                }
+                let data = settlement::PostClose::load(base, &s.runtime);
+                s.append(Action::PostClose(data));
+                // Settlement updates existing conversion rows, so invalidate incremental history.
+                s.revision += 1;
+            }
             "configure_account" => {
                 if !s.commands.is_empty() || s.opening.is_some() {
                     return Err("请先清空执行记录，再修改初始资金".into());
@@ -995,31 +1011,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                 }
                 let units = integer(&body, "units")?;
                 let rule = &body["rule"];
-                let mode = string(rule, "mode")?;
-                if !["fixed", "latest", "book"].contains(&mode) {
-                    return Err("未知报价方式".into());
-                }
-                let fixed = if mode == "fixed" {
-                    Some(
-                        number(rule, "price")
-                            .and_then(price)
-                            .ok_or("请填写有效固定价格")?,
-                    )
-                } else {
-                    None
-                };
-                let level = if mode == "book" {
-                    let n = integer(rule, "level")?;
-                    if n > 10 {
-                        return Err("盘口档位应为 1–10".into());
-                    }
-                    n as usize - 1
-                } else {
-                    0
-                };
-                if mode == "book" && ![Some("bid"), Some("ask")].contains(&rule["side"].as_str()) {
-                    return Err("未知盘口方向".into());
-                }
+                cycles::validate_rule(rule)?;
                 if !s.plans.contains_key(code) {
                     let p = load_plan(base, date, code)?;
                     s.plans.insert(code.into(), p);
@@ -1045,18 +1037,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
                     s.load_market(base, date, &symbol, asset);
                     let market = &s.markets[&symbol];
                     let frame = market.at(time).map(|i| &market.frames[i]);
-                    let limit = match mode {
-                        "fixed" => fixed,
-                        "latest" => frame.and_then(|f| f.last),
-                        _ => frame.and_then(|f| {
-                            let l = if rule["side"] == "bid" {
-                                f.bids[level]
-                            } else {
-                                f.asks[level]
-                            };
-                            (l.price > 0).then_some(l.price)
-                        }),
-                    };
+                    let limit = quoted_price(frame, rule);
                     let error = market.error.clone();
                     s.next_id += 1;
                     specs.push(Spec {
@@ -1420,8 +1401,9 @@ mod tests {
         request["action"] = json!("submit");
         request["request_id"] = json!("two");
         request["rule"]["level"] = json!(10);
-        let rejected = handle(base, request.clone()).unwrap();
-        assert_eq!(rejected["orders"][0]["status"], "等待报价");
+        let fallback = handle(base, request.clone()).unwrap();
+        assert_eq!(fallback["orders"][0]["status"], "已成交");
+        assert_eq!(fallback["orders"][0]["limit"], 10.1);
         request["rule"] = json!({"mode":"fixed","price":0});
         request["request_id"] = json!("invalid");
         assert!(handle(base, request).is_err());

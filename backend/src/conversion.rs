@@ -137,6 +137,7 @@ impl Conversion {
                         row, plan, id, code, date, create, units, fees,
                     )?;
                     spec.substitution += item.prepaid;
+                    spec.frozen += item.frozen();
                     spec.deferred.push(item);
                 } else if number(row, "qty") != Some(0.) {
                     if !["允许", "禁止"].contains(&flag) {
@@ -537,7 +538,8 @@ mod refundable_tests {
         r.convert(&spec, 34_200_000);
         assert_eq!(r.positions["510300.SH"], 200);
         assert!(!r.positions.contains_key("302132.SZ"));
-        assert_eq!(amount(r.spent), 17795.8);
+        assert_eq!(amount(r.spent), 16178.);
+        assert_eq!(amount(r.frozen_cash()), 1617.8);
         assert_eq!(r.settlements.len(), 1);
         let redemption = Conversion::prepare(
             2,
@@ -552,7 +554,8 @@ mod refundable_tests {
         );
         r.convert(&redemption, 34_200_001);
         assert_eq!(r.positions["510300.SH"], 0);
-        assert_eq!(amount(r.received), 15369.1);
+        assert_eq!(amount(r.received), 16178.);
+        assert_eq!(amount(r.frozen_cash()), 2426.7);
         assert_eq!(r.settlements.len(), 2);
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-fn validate_rule(rule: &Value) -> Result<(), String> {
+pub(super) fn validate_rule(rule: &Value) -> Result<(), String> {
     match rule["mode"].as_str() {
         Some("fixed") if number(rule, "price").and_then(price).is_some() => Ok(()),
         Some("latest") => Ok(()),
@@ -19,12 +19,19 @@ pub(super) fn quoted_price(frame: Option<&Frame>, rule: &Value) -> Option<u64> {
         Some("latest") => frame?.last,
         Some("book") => {
             let index = integer(rule, "level").ok()?.checked_sub(1)? as usize;
-            let level = if rule["side"] == "bid" {
-                frame?.bids.get(index)?
+            let levels = if rule["side"] == "bid" {
+                &frame?.bids
             } else {
-                frame?.asks.get(index)?
+                &frame?.asks
             };
-            (level.price > 0).then_some(level.price)
+            // A requested deep level may be empty at a price limit. Use the deepest
+            // available level within the requested range; never invent opposing liquidity.
+            levels
+                .get(..=index)?
+                .iter()
+                .rev()
+                .find(|level| level.price > 0 && level.quantity > 0)
+                .map(|level| level.price)
         }
         _ => None,
     }
@@ -503,6 +510,41 @@ mod tests {
         replay
             .runtime
             .tick_automation_with(42_000_000, |_| panic!("lunch must not evaluate"));
+    }
+    #[test]
+    fn empty_deep_quotes_fall_back_within_requested_side_and_depth() {
+        let mut f = frame(T, Some(1.60), 1.61, 100, 1.60, 100);
+        for i in 1..4 {
+            f.asks[i] = Level {
+                price: price(1.61 + i as f64 * 0.01).unwrap(),
+                quantity: 100,
+            };
+        }
+        assert_eq!(
+            quoted_price(Some(&f), &json!({"mode":"book","side":"ask","level":10})),
+            price(1.64)
+        );
+        assert_eq!(
+            quoted_price(Some(&f), &json!({"mode":"book","side":"ask","level":2})),
+            price(1.62)
+        );
+        assert_eq!(
+            quoted_price(Some(&f), &json!({"mode":"book","side":"bid","level":10})),
+            price(1.60)
+        );
+        f.asks = [Level::default(); 10];
+        assert_eq!(
+            quoted_price(Some(&f), &json!({"mode":"book","side":"ask","level":10})),
+            None
+        );
+        assert_eq!(
+            quoted_price(Some(&f), &json!({"mode":"fixed","price":1.58})),
+            price(1.58)
+        );
+        assert_eq!(
+            quoted_price(Some(&f), &json!({"mode":"latest"})),
+            price(1.60)
+        );
     }
     fn limit_session(flag: &str) -> Session {
         let mut s = session();
