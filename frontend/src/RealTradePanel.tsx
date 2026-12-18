@@ -76,7 +76,7 @@ export default function RealTradePanel({ code, date, name, pcf, clock, reload, e
           <div><dt>申赎篮子估值</dt><dd aria-busy={estimatePending}>{show(valuation?.order_basket_value, 2)} 元</dd></div>
           <div><dt>预估现金差额 × 单位数</dt><dd aria-busy={referencePending} title={referencePending ? "正在更新现金差额" : undefined}>{show(cash)} 元</dd></div>
           <div><dt>全周期预估费用<button className="fee-setting-link" disabled={executionLocked} aria-label="费用设置" title="费用设置" onClick={() => setFeesOpen(true)}><Settings size={14}/></button></dt><dd aria-busy={estimatePending}>{fees ? show(valuation?.[direction === '申购' ? 'order_premium_fees' : 'order_discount_fees'], 2) + ' 元' : '待配置'}</dd></div>
-          <div><dt>当前篮子</dt><dd className="basket-limit-counts">{(['up', 'down', 'unknown'] as const).map((kind, i) => <button key={kind} className={i === 0 ? 'profit-gain' : i === 1 ? 'profit-loss' : ''} onClick={() => setLimitKind(kind)}>{['涨停', '跌停', '未知'][i]} {show(valuation?.['basket_limit_' + kind])} 只</button>)}</dd></div>
+          <div><dt>当前篮子</dt><dd className="basket-limit-counts">{(['up', 'down', 'suspended', 'unknown'] as const).map((kind, i) => <button key={kind} className={i === 0 ? 'profit-gain' : i === 1 ? 'profit-loss' : ''} onClick={() => setLimitKind(kind)}>{['涨停', '跌停', '停牌', '未知'][i]} {show(valuation?.['basket_limit_' + kind])} 只</button>)}</dd></div>
           <div><dt>申赎状态（PCF 原文）</dt><dd>{show(pcf?.creation_redemption)}</dd></div></dl>
       </div>
       <div className="execution-heading"><h3>人工执行</h3><span>{!pcf ? '暂无当日 PCF' : valuationSeeking || referencePending ? '正在定位回放…' : execution.busy ? '处理中' : '快照撮合'}</span></div>

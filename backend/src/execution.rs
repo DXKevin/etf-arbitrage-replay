@@ -847,7 +847,10 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
     }
     crate::replay_buffer::with_day(base, date, 34_200_000, |day| {
         for row in &mut basket {
-            row["up_limit"] = json!(day.upper_limit(row["con_code"].as_str().unwrap_or("")));
+            let code = row["con_code"].as_str().unwrap_or("").to_owned();
+            row["up_limit"] = json!(day.upper_limit(&code));
+            row["suspended"] = json!(day.is_suspended(&code));
+            row["suspended_reference"] = json!(day.suspension_reference(&code));
         }
         Ok(())
     })?;

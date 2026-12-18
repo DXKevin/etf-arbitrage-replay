@@ -78,6 +78,9 @@ impl Runtime {
         if row["sub_flag"] != "允许" || quantity == 0 {
             return None;
         }
+        if row["suspended"] == true {
+            return number(row, "suspended_reference").filter(|p| p.is_finite() && *p > 0.);
+        }
         let code = row["con_code"].as_str()?;
         let upper = number(row, "up_limit").and_then(price)?;
         let latest = *self.last_prices.get(code)?;
@@ -154,7 +157,11 @@ impl Runtime {
             let order = &mut self.orders[order_index];
             order.status = "已现金替代";
             order.retry_at = None;
-            order.reason = format!("涨停卖盘不足，剩余 {quantity} 股按最新价 {latest} 现金替代");
+            order.reason = if row["suspended"] == true {
+                format!("停牌，剩余 {quantity} 股按除权昨收 {latest} 现金替代")
+            } else {
+                format!("涨停卖盘不足，剩余 {quantity} 股按最新价 {latest} 现金替代")
+            };
             self.logs.push(json!({"time":time,"message":format!("整轮 {}：{}；替代金额 {:.2} 元，保证金 {:.2} 元",spec.id,order.reason,item.prepaid,amount(item.frozen()))}));
         }
     }
@@ -347,8 +354,19 @@ impl Session {
             for (symbol, qty) in targets {
                 self.load_market(base, date, &symbol, asset);
                 let market = &self.markets[&symbol];
+                let suspended_substitution = asset == "stock"
+                    && buy
+                    && plan.basket.iter().any(|r| {
+                        r["con_code"] == symbol
+                            && r["sub_flag"] == "允许"
+                            && r["suspended"] == true
+                            && number(r, "suspended_reference")
+                                .is_some_and(|p| p.is_finite() && p > 0.)
+                    });
                 if let Some(error) = &market.error {
-                    return Err(format!("{symbol}：{error}"));
+                    if !suspended_substitution {
+                        return Err(format!("{symbol}：{error}"));
+                    }
                 }
                 let rule = body["quotes"][asset].clone();
                 let limit = if buy {
@@ -545,6 +563,56 @@ mod tests {
         s.advance(T - 1);
         s.advance(T + 3000);
         assert_eq!(s.view(), expected);
+    }
+    #[test]
+    fn suspended_stock_without_quotes_substitutes_at_adjusted_reference() {
+        let mut s = limit_session("允许");
+        let row = &mut s.plans.get_mut("ETF.SH").unwrap().basket[0];
+        row["suspended"] = json!(true);
+        row["suspended_reference"] = json!(4.);
+        s.markets.insert(
+            "STOCK.SH".into(),
+            Arc::new(Market {
+                frames: vec![],
+                error: Some("行情缺失".into()),
+            }),
+        );
+        start(&mut s, true);
+        assert_eq!(s.runtime.orders[0].filled, 0);
+        assert_eq!(s.runtime.orders[0].status, "已现金替代");
+        assert!(s.runtime.orders[0].reason.contains("除权昨收"));
+        assert_eq!(
+            s.runtime.account_view()["cash_substitutions"][0]["base"],
+            8.
+        );
+        assert_eq!(
+            s.runtime.account_view()["cash_substitutions"][0]["margin"],
+            0.8
+        );
+        assert_eq!(s.runtime.available("STOCK.SH"), 0);
+        s.advance(T + 3000);
+        assert_eq!(s.runtime.cycles[0].status, "已完成");
+        let expected = s.view();
+        s.advance(T - 1);
+        s.advance(T + 3000);
+        assert_eq!(s.view(), expected);
+        let runtime = Runtime::default();
+        assert_eq!(
+            runtime.blocked_substitution_price(
+                &json!({"sub_flag":"禁止","suspended":true,"suspended_reference":4}),
+                2
+            ),
+            None
+        );
+        assert_eq!(
+            runtime.blocked_substitution_price(&json!({"sub_flag":"允许","suspended":true}), 2),
+            None
+        );
+        assert_eq!(
+            runtime
+                .blocked_substitution_price(&json!({"sub_flag":"允许","suspended_reference":4}), 2),
+            None
+        );
     }
     #[test]
     fn prohibited_and_non_limit_up_stocks_stay_physical() {

@@ -791,6 +791,15 @@ impl Day {
         )
     }
 
+    pub(crate) fn is_suspended(&self, code: &str) -> bool {
+        self.suspended.contains(code)
+    }
+    pub(crate) fn suspension_reference(&self, code: &str) -> Option<f64> {
+        self.suspended
+            .contains(code)
+            .then(|| self.prices.get(code)?.reference)
+            .flatten()
+    }
     pub(crate) fn upper_limit(&self, code: &str) -> Option<f64> {
         self.prices.get(code)?.limits.map(|v| v.0)
     }
@@ -816,7 +825,7 @@ impl Day {
         )
     }
     fn limit_details(&self, code: &str, clock: u32, kind: &str) -> Result<Value, String> {
-        if !["up", "down", "unknown"].contains(&kind) {
+        if !["up", "down", "suspended", "unknown"].contains(&kind) {
             return Err("未知分类".into());
         }
         let fund = self
@@ -833,16 +842,21 @@ impl Day {
                 if !number(r, "qty").is_some_and(|q| q > 0.)
                     || code.is_empty()
                     || !seen.insert(code)
-                    || self.suspended.contains(code)
                 {
                     return None;
                 }
                 let p = self.prices.get(code);
                 let state = p.and_then(|p| p.limit_state(clock));
-                let matches = match kind {
-                    "up" => state.is_some_and(|s| s.0),
-                    "down" => state.is_some_and(|s| s.1),
-                    _ => state.is_none(),
+                let suspended = self.suspended.contains(code);
+                let matches = if suspended {
+                    kind == "suspended"
+                } else {
+                    match kind {
+                        "up" => state.is_some_and(|s| s.0),
+                        "down" => state.is_some_and(|s| s.1),
+                        "unknown" => state.is_none(),
+                        _ => false,
+                    }
                 };
                 if !matches {
                     return None;
@@ -857,7 +871,10 @@ impl Day {
                 }));
                 row["up_limit"] = json!(p.and_then(|p| p.limits.map(|v| v.0)));
                 row["down_limit"] = json!(p.and_then(|p| p.limits.map(|v| v.1)));
-                row["reason"] = json!(if p.and_then(|p| p.limits).is_none() {
+                row["reference"] = json!(p.and_then(|p| p.reference));
+                row["reason"] = json!(if suspended {
+                    "全日停牌"
+                } else if p.and_then(|p| p.limits).is_none() {
                     "缺少涨跌停价"
                 } else if state.is_none() {
                     "当前时刻无成交价"
@@ -877,11 +894,11 @@ impl Day {
             .collect();
         let rows: Vec<_> = self.funds.iter().map(|f| {
             let mut seen = HashSet::new();
-            let (mut limit_up, mut limit_down, mut limit_unknown) = (0, 0, 0);
+            let (mut limit_up, mut limit_down, mut limit_unknown, mut limit_suspended) = (0, 0, 0, 0);
             for r in &f.basket {
                 let code = text(r, "con_code");
                 if !number(r, "qty").is_some_and(|qty| qty > 0.) || code.is_empty() || !seen.insert(code) { continue; }
-                if self.suspended.contains(code) { continue; }
+                if self.suspended.contains(code) { limit_suspended += 1; continue; }
                 match self.prices.get(code).and_then(|p| p.limit_state(clock)) {
                     Some((up, down)) => { limit_up += usize::from(up); limit_down += usize::from(down); }
                     None => limit_unknown += 1,
@@ -904,7 +921,7 @@ impl Day {
             let quote = self.quotes.get(&f.code).and_then(|q| q.at(clock));
             let (premium, discount) = profits(iopv, f.units, quote);
             let (adjusted_premium, adjusted_discount) = profits(adjusted_iopv, f.units, quote);
-            json!({"ts_code":f.code,"basket_limit_up":if f.basket.is_empty(){None}else{Some(limit_up)},"basket_limit_down":if f.basket.is_empty(){None}else{Some(limit_down)},"basket_limit_unknown":limit_unknown,"calculated_iopv":iopv,"adjusted_iopv":adjusted_iopv,
+            json!({"ts_code":f.code,"basket_limit_up":if f.basket.is_empty(){None}else{Some(limit_up)},"basket_limit_down":if f.basket.is_empty(){None}else{Some(limit_down)},"basket_limit_unknown":limit_unknown,"basket_limit_suspended":limit_suspended,"calculated_iopv":iopv,"adjusted_iopv":adjusted_iopv,
                 "premium_rate":premium_rate(quote.and_then(|q|q.last), iopv),
                 "calculated_cash_component":estimated_cash,"premarket_cash_component":f.cash,
                 "premium_expected_profit":premium,"discount_expected_profit":discount,
@@ -1170,6 +1187,21 @@ mod tests {
             3
         );
         day.suspended.insert("A".into());
+        assert_eq!(
+            day.calculate("2025-11-13", 1000)["rows"][0]["basket_limit_suspended"],
+            1
+        );
+        assert_eq!(
+            day.limit_details("ETF", 1000, "suspended").unwrap()["rows"][0]["con_code"],
+            "A"
+        );
+        assert_eq!(
+            day.limit_details("ETF", 999, "unknown").unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(
             day.calculate("2025-11-13", 1000)["rows"][0]["basket_limit_up"],
             0

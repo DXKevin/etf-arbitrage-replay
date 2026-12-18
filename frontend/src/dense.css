@@ -104,7 +104,7 @@ footer { padding-top: 6px; }
 .real-trade .cycle-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; }
 .cycle-progress-message { margin-left: 8px; color: #526259; }
 
-.basket-limit-counts { display: flex; justify-content: flex-end; gap: 12px; }
+.basket-limit-counts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
 
 .real-trade .fee-setting-link {display:inline-flex;vertical-align:middle;align-items:center;}
 .real-trade .basket-limit-counts button {border:0;background:none;padding:0;font-size:inherit;cursor:pointer;}
