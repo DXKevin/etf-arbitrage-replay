@@ -1,8 +1,10 @@
-//! Immediate simulated PCF conversion; deferred substitution settlement is not modeled.
+//! Immediate simulated PCF conversion with deferred cash substitution settlement.
 use super::*;
 
 #[derive(Clone)]
 pub(super) struct Conversion {
+    date: String,
+    deferred: Vec<settlement::Settlement>,
     id: u64,
     code: String,
     create: bool,
@@ -28,6 +30,8 @@ impl Conversion {
         fees: Option<&str>,
     ) -> Self {
         let mut spec = Self {
+            date: date.into(),
+            deferred: vec![],
             id,
             code: code.into(),
             create,
@@ -85,6 +89,12 @@ impl Conversion {
                         .filter(|v| *v >= 0.)
                         .ok_or("缺少必须现金替代金额")?;
                     spec.substitution += cash * units as f64;
+                } else if flag.ends_with("退补") {
+                    let item = settlement::Settlement::prepare(
+                        row, plan, id, code, date, create, units, fees,
+                    )?;
+                    spec.substitution += item.prepaid;
+                    spec.deferred.push(item);
                 } else if number(row, "qty") != Some(0.) {
                     if !["允许", "禁止"].contains(&flag) {
                         return Err(format!("现金替代标志“{flag}”的交收尚未接入"));
@@ -161,7 +171,8 @@ impl Runtime {
                     .conversions
                     .iter()
                     .filter(|r| {
-                        r["code"] == spec.code
+                        r["date"] == spec.date
+                            && r["code"] == spec.code
                             && r["direction"] == direction
                             && r["status"] == "已完成"
                     })
@@ -183,6 +194,7 @@ impl Runtime {
             0.
         };
         if success {
+            self.settlements.extend(spec.deferred.clone());
             // Validate every input first. A failed conversion must not consume a partial basket.
             for (code, qty) in &inputs {
                 *self.positions.entry(code.clone()).or_default() -= qty;
@@ -199,7 +211,7 @@ impl Runtime {
         }
         let status = if success { "已完成" } else { "已拒绝" };
         self.logs.push(json!({"time":time,"message":format!("{direction} {}：{} 份，{status}{}",spec.code,spec.quantity,reason.as_ref().map(|r|format!("，{r}")).unwrap_or_default())}));
-        self.conversions.push(json!({"id":spec.id,"time":time,"code":spec.code,"direction":direction,"units":spec.units,"quantity":spec.quantity,"cash_component":if success {spec.component}else{0.},"substitution_cash":if success {spec.substitution}else{0.},"fee":if success {spec.fee}else{0.},"cash_flow":cash,"status":status,"reason":reason.unwrap_or_default()}));
+        self.conversions.push(json!({"id":spec.id,"date":spec.date,"time":time,"code":spec.code,"direction":direction,"units":spec.units,"quantity":spec.quantity,"cash_component":if success {spec.component}else{0.},"substitution_cash":if success {spec.substitution}else{0.},"fee":if success {spec.fee}else{0.},"cash_flow":cash,"status":status,"reason":reason.unwrap_or_default()}));
     }
 }
 
@@ -438,5 +450,60 @@ mod tests {
         let branch = handle("conversion-test", req).unwrap();
         assert_eq!(branch["positions"][0]["quantity"], 100);
         assert_eq!(branch["conversions"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod refundable_tests {
+    use super::*;
+    #[test]
+    fn refundable_stocks_never_enter_physical_positions_and_failure_posts_nothing() {
+        let p = Plan {
+            unit: 100,
+            stocks: vec![],
+            pcf: json!({"creation_redemption":"申购和赎回皆允许","estimated_cash_component":0,"settlement_date":"2025-11-17"}),
+            basket: vec![
+                json!({"con_code":"302132.SZ","qty":100,"sub_flag":"深市或京市退补","sca":8089,"cpr":10,"rdr":5}),
+            ],
+        };
+        let spec = Conversion::prepare(
+            1,
+            "510300.SH",
+            true,
+            2,
+            &p,
+            "test",
+            "2025-11-13",
+            34_200_000,
+            None,
+        );
+        assert!(spec.error.is_none());
+        assert!(spec.stocks.is_empty());
+        let mut r = Runtime::default();
+        r.capital = account::Capital(1);
+        r.convert(&spec, 34_200_000);
+        assert!(r.settlements.is_empty());
+        assert!(r.positions.is_empty());
+        r.capital = account::Capital::default();
+        r.convert(&spec, 34_200_000);
+        assert_eq!(r.positions["510300.SH"], 200);
+        assert!(!r.positions.contains_key("302132.SZ"));
+        assert_eq!(amount(r.spent), 17795.8);
+        assert_eq!(r.settlements.len(), 1);
+        let redemption = Conversion::prepare(
+            2,
+            "510300.SH",
+            false,
+            2,
+            &p,
+            "test",
+            "2025-11-13",
+            34_200_001,
+            None,
+        );
+        r.convert(&redemption, 34_200_001);
+        assert_eq!(r.positions["510300.SH"], 0);
+        assert_eq!(amount(r.received), 15369.1);
+        assert_eq!(r.settlements.len(), 2);
     }
 }

@@ -9,6 +9,7 @@ quantstone-sdk = { path = "../../quantstone-data/sdk/rust" }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
 arrow-json = "54"
 parquet = "54"
 

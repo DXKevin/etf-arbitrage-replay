@@ -604,6 +604,7 @@ dependencies = [
  "httpmock",
  "parquet",
  "quantstone-sdk",
+ "serde",
  "serde_json",
  "tokio",
 ]

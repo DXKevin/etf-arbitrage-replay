@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Capital(pub(super) u128);
 impl Default for Capital {
     fn default() -> Self {
@@ -29,13 +29,14 @@ impl Runtime {
                 missing += 1;
             }
         }
-        let equity = (missing == 0).then(|| amount(cash + market_value));
+        let pending_cash: f64 = self.settlements.iter().map(|s| s.pending()).sum();
+        let equity = (missing == 0).then(|| amount(cash + market_value) + pending_cash);
         let pending: Vec<_> = self.conversions.iter().rev().filter(|c| c["status"] == "已完成")
-            .map(|c| json!({"id":c["id"],"time":c["time"],"code":c["code"],"direction":c["direction"],"units":c["units"],
+            .map(|c| json!({"id":c["id"],"date":c["date"],"time":c["time"],"code":c["code"],"direction":c["direction"],"units":c["units"],
                 "estimated_cash_component":c["cash_component"],"final_cash_component":null,"cash_adjustment":null,"status":"待最终现金差额"})).collect();
         json!({"initial_capital":amount(self.capital.0),"cash_balance":amount(cash),"frozen_cash":amount(self.frozen_cash()),
             "available_cash":amount(self.available_cash()),"market_value":(missing==0).then(||amount(market_value)),
-            "equity":equity,"pnl":equity.map(|v|v-amount(self.capital.0)),"missing_prices":missing,"pending_settlements":pending})
+            "equity":equity,"pnl":equity.map(|v|v-amount(self.capital.0)),"missing_prices":missing,"pending_settlements":pending,"cash_substitutions":self.settlements,"pending_substitution_value":pending_cash})
     }
 }
 

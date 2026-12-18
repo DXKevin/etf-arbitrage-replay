@@ -14,3 +14,7 @@
 .account-cash dd { margin-left: 0; font-variant-numeric: tabular-nums; }
 .account-profit { color: #c63932; }
 .account-loss { color: #00835f; }
+
+.settlement-tabs { display:flex; gap:12px; }
+.settlement-tabs button { border:0; background:transparent; padding:0; height:24px; }
+.settlement-tabs button.active { color:#00835f; border-bottom:2px solid #00835f; }

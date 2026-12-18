@@ -19,6 +19,8 @@ use cycles::{Cycle, CycleSpec, quoted_price};
 mod account;
 #[path = "requote.rs"]
 mod requote;
+#[path = "settlement.rs"]
+mod settlement;
 
 const SCALE: f64 = 1_000_000.;
 fn price(v: f64) -> Option<u64> {
@@ -201,6 +203,7 @@ struct Command {
 }
 #[derive(Default)]
 struct Runtime {
+    settlements: Vec<settlement::Settlement>,
     capital: account::Capital,
     last_prices: HashMap<String, u64>,
     orders: Vec<Order>,
@@ -410,6 +413,7 @@ impl Runtime {
 
 #[derive(Default)]
 struct Session {
+    opening: Option<settlement::Opening>,
     runtime: Runtime,
     markets: HashMap<String, Arc<Market>>,
     commands: Vec<Command>,
@@ -424,16 +428,21 @@ struct Session {
 impl Session {
     fn view(&self) -> Value {
         let mut result = self.runtime.view(self.clock);
-        result["account"]["configurable"] = json!(self.commands.is_empty());
+        result["account"]["configurable"] =
+            json!(self.commands.is_empty() && self.opening.is_none());
         result
     }
     fn advance(&mut self, target: u32) {
         if target < self.clock {
             let capital = self.runtime.capital;
-            self.runtime = Runtime {
-                capital,
-                ..Default::default()
-            };
+            self.runtime = self
+                .opening
+                .as_ref()
+                .map(|o| o.runtime())
+                .unwrap_or_else(|| Runtime {
+                    capital,
+                    ..Default::default()
+                });
             self.cursor = 0;
             self.started = false;
         }
@@ -570,6 +579,8 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
             "sca",
             "sub_cc",
             "red_cc",
+            "cpr",
+            "rdr",
         ],
         |r| {
             if r["trade_date"].as_str() != Some(date) {
@@ -577,7 +588,8 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
             }
             basket.push(r.clone());
             let flag = r["sub_flag"].as_str().unwrap_or("");
-            if flag.ends_with("必须") || number(&r, "qty") == Some(0.) {
+            if flag.ends_with("必须") || flag.ends_with("退补") || number(&r, "qty") == Some(0.)
+            {
                 return;
             }
             if !["允许", "禁止", "退补", "深市或京市退补", "港市退补"].contains(&flag)
@@ -595,6 +607,12 @@ fn load_plan(base: &str, date: &str, code: &str) -> Result<Plan, String> {
     )?;
     if let Some(e) = invalid {
         return Err(e);
+    }
+    if basket
+        .iter()
+        .any(|r| r["sub_flag"].as_str().is_some_and(|f| f.ends_with("退补")))
+    {
+        pcf["settlement_date"] = json!(settlement::due_date(base, date)?);
     }
     Ok(Plan {
         unit,
@@ -627,6 +645,9 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         .as_u64()
         .filter(|t| *t < 86_400_000)
         .ok_or("无效回放时间")? as u32;
+    let account_lock = settlement::account_lock(&format!("{base}/{session}"));
+    let _account_guard = account_lock.lock().unwrap();
+    let opening = settlement::opening(base, session, date);
     let key = format!("{base}/{session}/{date}");
     let slot = SESSIONS
         .get_or_init(Default::default)
@@ -636,7 +657,50 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         .or_default()
         .clone();
     let mut s = slot.lock().unwrap();
+    if s.opening != opening {
+        s.runtime = opening
+            .as_ref()
+            .map(|o| o.runtime())
+            .unwrap_or_else(|| Runtime {
+                capital: s.runtime.capital,
+                ..Default::default()
+            });
+        s.opening = opening;
+        s.cursor = 0;
+        s.clock = 0;
+        s.started = false;
+        let holdings: Vec<_> = s
+            .runtime
+            .positions
+            .iter()
+            .filter(|(_, q)| **q > 0)
+            .map(|(c, _)| c.clone())
+            .collect();
+        for code in holdings {
+            let asset = if code.starts_with("5") || code.starts_with("15") {
+                "etf"
+            } else {
+                "stock"
+            };
+            s.load_market(base, date, &code, asset);
+        }
+    }
+    if time < s.clock {
+        s.runtime = s
+            .opening
+            .as_ref()
+            .map(|o| o.runtime())
+            .unwrap_or_else(|| Runtime {
+                capital: s.runtime.capital,
+                ..Default::default()
+            });
+        s.cursor = 0;
+        s.clock = 0;
+        s.started = false;
+    }
+    s.runtime.settle(base, date, 0);
     s.advance(time);
+    s.runtime.settle(base, date, time);
     if action != "advance" {
         let request = string(&body, "request_id")?;
         if s.requests.contains(request) {
@@ -644,7 +708,7 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
         }
         match action {
             "configure_account" => {
-                if !s.commands.is_empty() {
+                if !s.commands.is_empty() || s.opening.is_some() {
                     return Err("请先清空执行记录，再修改初始资金".into());
                 }
                 let capital = number(&body, "initial_capital")
@@ -857,9 +921,21 @@ fn handle(base: &str, body: Value) -> Result<Value, String> {
             }
             "reset" => {
                 let capital = s.runtime.capital;
+                let opening = s.opening.clone();
+                let markets = std::mem::take(&mut s.markets);
                 *s = Session::default();
-                s.runtime.capital = capital;
+                s.markets = markets;
+                s.runtime = opening
+                    .as_ref()
+                    .map(|o| o.runtime())
+                    .unwrap_or_else(|| Runtime {
+                        capital,
+                        ..Default::default()
+                    });
+                s.opening = opening;
+                s.runtime.settle(base, date, 0);
                 s.advance(time);
+                s.runtime.settle(base, date, time);
             }
             _ => return Err("未知执行操作".into()),
         }
