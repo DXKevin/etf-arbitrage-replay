@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarDays } from 'lucide-react';
 
@@ -21,12 +21,20 @@ export default function ReplayDatePicker({ date, onDate }: { date: string; onDat
     panel.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
     return () => {document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('resize', resize);};
   }, [open]);
+  useLayoutEffect(() => {
+    if (!open || !button.current || !panel.current) return;
+    const anchor = button.current.getBoundingClientRect();
+    const box = panel.current.getBoundingClientRect();
+    const top = anchor.top >= box.height + 14 ? anchor.top - box.height - 6 : anchor.bottom + 6;
+    setPosition({
+      left: Math.max(8, Math.min(anchor.right - box.width, window.innerWidth - box.width - 8)),
+      top: Math.max(8, Math.min(top, window.innerHeight - box.height - 8)),
+    });
+  }, [open, year, month]);
   function move(delta: number) { const d = new Date(+year, month - 1 + delta, 1); setYear(String(d.getFullYear())); setMonth(d.getMonth() + 1); }
   return <><button ref={button} type="button" className="replay-date-button" aria-label="回放日期" aria-haspopup="dialog" aria-expanded={open} onClick={() => {
     if (open) {close(); return;}
     setYear(date.slice(0, 4)); setMonth(Number(date.slice(5, 7)));
-    const rect = button.current!.getBoundingClientRect();
-    setPosition({ left: Math.max(8, Math.min(rect.right - 280, window.innerWidth - 288)), top: rect.top >= 310 ? rect.top - 306 : Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 306)) });
     setOpen(true);
   }}>{date.replaceAll('-', '/')}<CalendarDays size={13}/></button>{open && createPortal(<div ref={panel} className="replay-calendar" role="dialog" aria-label="选择回放日期" style={position}>
     <div className="calendar-heading"><button aria-label="上个月" disabled={!validYear || (+year === 1000 && month === 1)} onClick={() => move(-1)}>‹</button><input type="number" aria-label="年份" min="1000" max="9999" value={year} onChange={e => setYear(e.target.value)}/><select aria-label="月份" value={month} onChange={e => setMonth(+e.target.value)}>{Array.from({length:12},(_,i)=><option key={i} value={i+1}>{i+1} 月</option>)}</select><button aria-label="下个月" disabled={!validYear || (+year === 9999 && month === 12)} onClick={() => move(1)}>›</button></div>
